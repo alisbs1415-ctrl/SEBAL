@@ -1,6 +1,5 @@
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
 
 export type RoomType = '3' | '4' | '5' | '6';
 export type RoomStatus = 'available' | 'distributed' | 'departed';
@@ -49,9 +48,7 @@ export interface WorkspaceSnapshot {
   updatedAt: number;
 }
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const DATA_DIR = path.resolve(__dirname, '..', '.data');
+const DATA_DIR = path.resolve(process.cwd(), '.data');
 const DATA_FILE = path.join(DATA_DIR, 'workspace-state.json');
 const MAX_HISTORY = 20;
 
