@@ -1,0 +1,6 @@
+{
+  "name": "نظام إدارة الغرف والتوزيع وجرد الخزنة",
+  "description": "نظام متكامل لإدارة الغرف الفندقية والسكنية وتوزيعها على الشركات وجرد الخزنة بالريال السعودي.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
