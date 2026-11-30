@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Download, Share, Smartphone, X } from 'lucide-react';
+import { Check, Copy, Download, Share, Smartphone, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface PWAInstallButtonProps {
@@ -11,13 +11,11 @@ export function PWAInstallButton({ compact = false, onInstalled }: PWAInstallBut
   const { isInstallable, isInstalled, isIOS, promptInstall } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
   const [showManualGuide, setShowManualGuide] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
 
   if (isInstalled) return null;
 
-  // In compact TopBar mode, only show when Chromium install prompt is ready or on iOS Safari
-  if (compact && !isInstallable && !isIOS) {
-    return null;
-  }
+  const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
 
   const handleInstallClick = async () => {
     if (isInstallable) {
@@ -34,21 +32,31 @@ export function PWAInstallButton({ compact = false, onInstalled }: PWAInstallBut
     setShowManualGuide(true);
   };
 
+  const handleCopyUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.origin);
+      setCopiedUrl(true);
+      window.setTimeout(() => setCopiedUrl(false), 2500);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
   return (
     <>
       {compact ? (
         <button
           type="button"
           onClick={handleInstallClick}
-          className="min-h-[38px] px-2.5 sm:px-3 rounded-lg bg-teal-600/20 hover:bg-teal-600/30 border border-teal-500/40 text-xs font-bold text-teal-300 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-          title="تثبيت التطبيق على الجهاز للعمل بدون إنترنت"
+          className="min-h-[38px] px-2 sm:px-3 rounded-lg bg-teal-600/20 hover:bg-teal-600/30 border border-teal-500/40 text-[11px] sm:text-xs font-bold text-teal-300 flex items-center gap-1 transition-colors whitespace-nowrap shrink-0"
+          title="تنزيل الصفحة وحفظها على الشاشة الرئيسية للجوال"
         >
           {isIOS ? (
-            <Smartphone className="w-4 h-4 shrink-0" />
+            <Smartphone className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
           ) : (
-            <Download className="w-4 h-4 shrink-0" />
+            <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
           )}
-          <span className="hidden sm:inline">تثبيت</span>
+          <span>تنزيل</span>
         </button>
       ) : (
         <button
@@ -59,15 +67,15 @@ export function PWAInstallButton({ compact = false, onInstalled }: PWAInstallBut
           {isIOS ? (
             <>
               <Share className="w-4 h-4 shrink-0" />
-              <span>تثبيت التطبيق على الآيفون / الآيباد</span>
+              <span>إضافة الصفحة إلى الشاشة الرئيسية</span>
             </>
           ) : (
             <>
               <Download className="w-4 h-4 shrink-0" />
               <span>
                 {isInstallable
-                  ? 'تثبيت التطبيق على الجهاز'
-                  : 'طريقة تثبيت التطبيق على الجهاز'}
+                  ? 'تنزيل وتثبيت التطبيق على الشاشة الرئيسية'
+                  : 'تنزيل وحفظ الصفحة على الجوال'}
               </span>
             </>
           )}
@@ -88,7 +96,9 @@ export function PWAInstallButton({ compact = false, onInstalled }: PWAInstallBut
           >
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
               <h3 className="text-sm font-bold text-teal-400">
-                {showIOSGuide ? 'تثبيت التطبيق على iOS' : 'تثبيت التطبيق على المتصفح'}
+                {showIOSGuide
+                  ? 'إضافة الصفحة للشاشة الرئيسية (iOS)'
+                  : 'تنزيل الصفحة إلى الشاشة الرئيسية'}
               </h3>
               <button
                 type="button"
@@ -103,42 +113,83 @@ export function PWAInstallButton({ compact = false, onInstalled }: PWAInstallBut
               </button>
             </div>
 
+            {isInIframe && (
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 leading-relaxed">
+                المتصفح يمنع نافذة التثبيت التلقائي أثناء الفتح داخل إطار معاينة. افتح الرابط في
+                متصفح Chrome أو Safari مباشرة ليظهر زر التثبيت تلقائياً.
+              </div>
+            )}
+
             {showIOSGuide ? (
               <ol className="space-y-2.5 text-xs text-slate-200 leading-relaxed list-decimal list-inside">
                 <li>
-                  اضغط على زر المشاركة <strong className="text-teal-300">Share</strong> في شريط متصفح Safari.
+                  افتح الموقع في متصفح <strong className="text-teal-300">Safari</strong> واضغط على
+                  زر المشاركة <strong className="text-teal-300">Share</strong>.
                 </li>
                 <li>
-                  مرر للأسفل واختر <strong className="text-teal-300">إضافة إلى الشاشة الرئيسية (Add to Home Screen)</strong>.
+                  اختر{' '}
+                  <strong className="text-teal-300">
+                    إضافة إلى الشاشة الرئيسية (Add to Home Screen)
+                  </strong>
+                  .
                 </li>
                 <li>
-                  اضغط <strong className="text-teal-300">إضافة (Add)</strong> ليتم تثبيت التطبيق والعمل بدون إنترنت.
+                  اضغط <strong className="text-teal-300">إضافة (Add)</strong> ليظهر كتطبيق مستقل على
+                  الشاشة الرئيسية.
                 </li>
               </ol>
             ) : (
               <ol className="space-y-2.5 text-xs text-slate-200 leading-relaxed list-decimal list-inside">
                 <li>
-                  افتح قائمة المتصفح (النقاط الثلاث أعلى الشاشة في Chrome أو Edge).
+                  من قائمة المتصفح (النقاط الثلاث أعلى الشاشة في <strong className="text-teal-300">Chrome</strong>)،
                 </li>
                 <li>
-                  اختر <strong className="text-teal-300">تثبيت التطبيق (Install app)</strong> أو <strong className="text-teal-300">إضافة إلى الشاشة الرئيسية</strong>.
+                  اختر{' '}
+                  <strong className="text-teal-300">
+                    تثبيت التطبيق (Install app)
+                  </strong>{' '}
+                  أو{' '}
+                  <strong className="text-teal-300">
+                    الإضافة إلى الشاشة الرئيسية (Add to Home screen)
+                  </strong>
+                  .
                 </li>
                 <li>
-                  بعد التثبيت سيعمل التطبيق من الشاشة الرئيسية مباشرة حتى بدون اتصال بالإنترنت.
+                  سيُحفظ التطبيق على الشاشة الرئيسية لجوالك ويعمل حتى بدون اتصال بالإنترنت.
                 </li>
               </ol>
             )}
 
-            <button
-              type="button"
-              onClick={() => {
-                setShowIOSGuide(false);
-                setShowManualGuide(false);
-              }}
-              className="w-full min-h-[42px] rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold"
-            >
-              فهمت
-            </button>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={handleCopyUrl}
+                className="w-full min-h-[40px] px-3 rounded-xl bg-[#0B1211] hover:bg-white/5 border border-white/15 text-xs font-bold text-sky-300 flex items-center justify-center gap-1.5 transition-colors"
+              >
+                {copiedUrl ? (
+                  <>
+                    <Check className="w-4 h-4 text-teal-400" />
+                    <span className="text-teal-300">تم نسخ رابط الصفحة</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4" />
+                    <span>نسخ رابط الصفحة لفتحه في المتصفح</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowIOSGuide(false);
+                  setShowManualGuide(false);
+                }}
+                className="w-full min-h-[42px] rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold"
+              >
+                إغلاق
+              </button>
+            </div>
           </div>
         </div>
       )}

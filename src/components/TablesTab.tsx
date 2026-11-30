@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   ArrowRightLeft,
   Building2,
@@ -20,6 +21,7 @@ import {
   ROOM_TYPE_LABELS,
   getRoomFloor,
   groupRoomsByType,
+  isRoomUnavailable,
   normalizeDigits,
 } from '../utils/roomHelpers';
 import { exportTableAsPng } from '../utils/exportTable';
@@ -127,16 +129,17 @@ export function TablesTab({
     }
 
     if (categoryFilter === 'all' || categoryFilter === 'departed') {
-      const departed = filterBySearch(rooms.filter((r) => r.status === 'departed'));
+      const departed = filterBySearch(rooms.filter((r) => isRoomUnavailable(r)));
       if (departed.length > 0 || categoryFilter === 'departed') {
         list.push({
           key: 'departed',
           target: 'departed',
-          title: 'الغرف المغادرة',
-          subtitle: 'كشف الغرف المغادرة',
+          title: 'الغرف غير المتاحة',
+          subtitle: 'كشف الغرف غير المتاحة',
           accentHex: '#E11D48',
           rooms: departed,
-          clearDescription: 'سيتم حذف جميع الغرف المسجلة في قائمة المغادرة نهائياً.',
+          clearDescription:
+            'سيتم إزالة حالة غير متاح وحذف الغرف غير الموزعة من قائمة الغرف غير المتاحة نهائياً.',
         });
       }
     }
@@ -218,10 +221,11 @@ export function TablesTab({
   };
 
   const handlePrintTable = (table: TableDescriptor) => {
-    setPrintTargetKey(table.key);
-    window.setTimeout(() => {
-      window.print();
-    }, 80);
+    flushSync(() => {
+      setPrintTargetKey(table.key);
+    });
+    window.focus();
+    window.print();
   };
 
   return (
@@ -236,7 +240,7 @@ export function TablesTab({
                 { id: 'all', label: 'الكل' },
                 { id: 'available', label: 'المتاحة' },
                 { id: 'companies', label: `الشركات (${companies.length})` },
-                { id: 'departed', label: 'المغادرة' },
+                { id: 'departed', label: 'غير متاح' },
               ] as const
             ).map((tab) => (
               <button
@@ -541,12 +545,12 @@ export function TablesTab({
                                     setTransferPickerTableKey(null);
                                     onNotify(
                                       added
-                                        ? `تمت إضافة المفتاح 🔑 لـ ${selectedRoomsList.length} غرفة`
-                                        : `تمت إزالة المفتاح من ${selectedRoomsList.length} غرفة`,
+                                        ? `تم تحديد ${selectedRoomsList.length} غرفة كغير متاحة 🔑`
+                                        : `تم إلغاء حالة غير متاح 🔑 من ${selectedRoomsList.length} غرفة`,
                                       added ? 'red' : 'teal'
                                     );
                                   }}
-                                  title="إضافة / إزالة علامة المفتاح 🔑 للغرف المحددة"
+                                  title="تحديد / إلغاء الغرف كغير متاحة 🔑"
                                   className="min-h-[34px] px-3 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/50 text-rose-100 text-xs font-bold flex items-center gap-1 whitespace-nowrap transition-colors"
                                 >
                                   <span>🔑</span>
@@ -618,7 +622,7 @@ export function TablesTab({
                                         }`}
                                       >
                                         {room.hasKey && (
-                                          <span className="text-xs leading-none" title="مفتاح / لم تغادر">
+                                          <span className="text-xs leading-none" title="غير متاح (مفتاح)">
                                             🔑
                                           </span>
                                         )}
@@ -728,22 +732,14 @@ export function TablesTab({
                 }`}
               >
                 <span>جميع الأدوار (الكل)</span>
-                <div className="flex items-center gap-3 font-mono-num text-xs">
-                  <span className="text-[#49B3A7]">
-                    الجدول: {floorModalTable.rooms.length}
-                  </span>
-                  <span className="text-sky-300">
-                    المتاح: {allAvailableRooms.length}
-                  </span>
-                </div>
+                <span className="font-mono-num text-sm font-bold text-sky-300">
+                  {allAvailableRooms.length}
+                </span>
               </button>
 
               {/* Floors 1 to 10 */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {FLOORS.map((floorNum) => {
-                  const tableCountOnFloor = floorModalTable.rooms.filter(
-                    (r) => getRoomFloor(r.number) === floorNum
-                  ).length;
                   const availableOnFloor = allAvailableRooms.filter(
                     (r) => getRoomFloor(r.number) === floorNum
                   ).length;
@@ -767,14 +763,9 @@ export function TablesTab({
                       }`}
                     >
                       <span className="text-sm font-bold">الدور {floorNum}</span>
-                      <div className="text-left text-xs font-mono-num space-y-0.5">
-                        <div className="text-[#49B3A7] font-bold">
-                          الجدول: {tableCountOnFloor}
-                        </div>
-                        <div className="text-sky-300">
-                          المتاح: {availableOnFloor}
-                        </div>
-                      </div>
+                      <span className="font-mono-num text-sm font-bold text-sky-300">
+                        {availableOnFloor}
+                      </span>
                     </button>
                   );
                 })}

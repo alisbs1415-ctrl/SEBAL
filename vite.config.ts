@@ -21,8 +21,8 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'نظام إدارة الغرف والتوزيع وجرد الخزنة',
-          short_name: 'إدارة الغرف',
+          name: 'فندق سبال بلس',
+          short_name: 'فندق سبال بلس',
           description:
             'نظام متكامل لإدارة الغرف الفندقية والسكنية وتوزيعها على الشركات وجرد الخزنة بالريال السعودي.',
           theme_color: '#0B1211',
@@ -54,6 +54,9 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          cleanupOutdatedCaches: true,
+          skipWaiting: true,
+          clientsClaim: true,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           globIgnores: ['assets/aistudio/**'],
           navigateFallback: 'index.html',
@@ -90,8 +93,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
-          type: 'module',
+          enabled: false,
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like

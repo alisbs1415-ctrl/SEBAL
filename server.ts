@@ -15,10 +15,28 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+function resolveSessionSecret(): string {
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret) return envSecret;
+  const dataDir = path.resolve(process.cwd(), '.data');
+  const secretFile = path.join(dataDir, 'session-secret');
+  try {
+    if (fs.existsSync(secretFile)) {
+      const stored = fs.readFileSync(secretFile, 'utf8').trim();
+      if (stored.length >= 32) return stored;
+    }
+    fs.mkdirSync(dataDir, { recursive: true });
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(secretFile, generated, { mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
 const PORT = Number(process.env.PORT) || 3000;
 const SESSION_COOKIE_NAME = 'sebal_session';
-const SESSION_SECRET =
-  process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+const SESSION_SECRET = resolveSessionSecret();
 const AUTH_SALT = 'sebal_auth_v1_salt';
 const DEFAULT_SCRYPT_HEX =
   '6150b713739cacb1c17e9239f616e2e228cd71a6a54992c71556eee186076eac';
@@ -161,7 +179,7 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
 
-  app.use(express.json({ limit: '15mb' }));
+  app.use(express.json({ limit: '25mb' }));
 
   app.post('/api/auth/login', (req, res) => {
     if (!isSafeMutationRequest(req)) {
@@ -327,11 +345,28 @@ async function startServer() {
         return res.status(400).json({ error: 'يرجى إرسال صورة صالحة للتحليل.' });
       }
 
-      const allowedMimeTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
-      const safeMime = allowedMimeTypes.has(mimeType || '') ? mimeType! : 'image/jpeg';
+      const dataUrlMatch = imageBase64.match(/^data:([^;]+);base64,(.*)$/s);
+      const detectedMime = dataUrlMatch?.[1]?.toLowerCase() || (mimeType || '').toLowerCase();
+      const allowedMimeTypes = new Set([
+        'image/jpeg',
+        'image/jpg',
+        'image/png',
+        'image/webp',
+        'image/heic',
+        'image/heif',
+      ]);
+      const safeMime =
+        detectedMime === 'image/jpg'
+          ? 'image/jpeg'
+          : allowedMimeTypes.has(detectedMime)
+            ? detectedMime
+            : 'image/jpeg';
 
       // Strip data URL prefix if present
-      const cleanBase64 = imageBase64.replace(/^data:[^;]+;base64,/, '');
+      const cleanBase64 = (dataUrlMatch ? dataUrlMatch[2] : imageBase64).replace(/\s+/g, '');
+      if (!cleanBase64) {
+        return res.status(400).json({ error: 'بيانات الصورة فارغة أو غير صالحة.' });
+      }
 
       const ai = new GoogleGenAI({
         apiKey,
@@ -342,81 +377,147 @@ async function startServer() {
         },
       });
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                mimeType: safeMime,
-                data: cleanBase64,
-              },
+      const extractRequestContents = {
+        parts: [
+          {
+            inlineData: {
+              mimeType: safeMime,
+              data: cleanBase64,
             },
-            {
-              text:
-                'هذه صورة جدول غرف فندقية قد تكون مصوَّرة بزاوية أو ميلان طفيف. ' +
-                'اقرأ الجدول صفاً بصف بدقة بالغة من الأعلى إلى الأسفل، وتتبع خط كل صف عبر العرض كاملاً بحيث تطابق كل رقم غرفة في عمود الأرقام مع نوع الغرفة المقابل له تماماً في نفس الصف حتى مع ميلان الصورة (لا تخلط بين صف وصف مجاور): ' +
-                'ثلاثي = "3"، رباعي = "4"، خماسي = "5"، سداسي = "6". ' +
-                'حوّل جميع الأرقام العربية الهندية (٠ ١ ٢ ٣ ٤ ٥ ٦ ٧ ٨ ٩ مثل ١٠٧، ٣١٥، ٨١٤) إلى أرقام إنجليزية (107، 315، 814). ' +
-                'إذا وُجد سطر إجمالي أو عدد كلي في الأسفل (مثل "إجمالي ٣٢ غرف متاحة")، تحقق من تطابق عدد الصفوف المستخرجة مع هذا العدد دون تضمين سطر الإجمالي نفسه ضمن الغرف. ' +
-                'إذا وُجد اسم شركة أو جهة في رأس الجدول فأعده في companyName، وإلا اتركه فارغاً.',
-            },
-          ],
-        },
-        config: {
-          thinkingConfig: {
-            thinkingLevel: ThinkingLevel.HIGH,
           },
-          systemInstruction:
-            'أنت خبير فائق الدقة في قراءة الجداول العربية المصورة من الشاشات. ' +
-            'تتبع محاذاة الصفوف المائلة بصرياً لتطابق كل رقم غرفة مع نوعه الصحيح في نفس الصف دون أي إزاحة صف، وأعد JSON مطابقاً للمخطط فقط.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              companyName: {
-                type: Type.STRING,
-                description: 'اسم الشركة أو الجهة المستخرج إن وجد في الكشف، وإلا نص فارغ.',
-              },
-              rooms: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    number: {
-                      type: Type.STRING,
-                      description: 'رقم الغرفة بأرقام إنجليزية مثل 107 أو 315.',
-                    },
-                    type: {
-                      type: Type.STRING,
-                      description: 'نوع الغرفة: 3 للثلاثي، 4 للرباعي، 5 للخماسي، 6 للسداسي.',
-                    },
-                  },
-                  required: ['number', 'type'],
-                },
-              },
-              notes: {
-                type: Type.STRING,
-                description: 'ملاحظات موجزة بالعربية عن جودة القراءة أو إجمالي الغرف المستخرجة.',
-              },
-            },
-            required: ['rooms'],
+          {
+            text:
+              'هذه صورة جدول غرف فندقية قد تكون مصوَّرة من شاشة أو بزاوية مائلة. ' +
+              'اقرأ الجدول صفاً بصف بدقة بالغة من الأعلى إلى الأسفل، وتتبع الخط الأفقي لكل صف عبر العرض كاملاً بحيث تطابق كل رقم غرفة في عمود الأرقام مع الكلمة العربية لنوع الغرفة المقابلة له تماماً في نفس الصف دون أي إزاحة بين الصفوف (مثال: ٣١٥ مع رباعي = 315 رباعي): ' +
+              'اكتب الكلمة العربية في typeLabel كما هي (ثلاثي أو رباعي أو خماسي أو سداسي)، واكتب الرقم المقابل لها في type: ' +
+              'ثلاثي = "3"، رباعي = "4"، خماسي = "5"، سداسي = "6". ' +
+              'حوّل جميع الأرقام العربية الهندية (٠ ١ ٢ ٣ ٤ ٥ ٦ ٧ ٨ ٩ مثل ١٠٧، ٣١٥، ٨١٤) إلى أرقام إنجليزية (107، 315، 814) في number. ' +
+              'إذا وُجد سطر إجمالي أو عدد كلي في الأسفل (مثل "إجمالي ٣٢")، تحقق من تطابق عدد الغرف المستخرجة معه دون تضمين سطر الإجمالي ضمن الغرف. ' +
+              'إذا وُجد اسم شركة أو جهة في رأس الجدول فأعده في companyName، وإلا اتركه فارغاً.',
           },
-        },
-      });
+        ],
+      };
 
-      const rawText = (response.text ?? '{}').trim();
+      const baseExtractConfig = {
+        systemInstruction:
+          'أنت خبير فائق الدقة في قراءة الجداول العربية المصورة من الشاشات. ' +
+          'تتبع محاذاة الصفوف المائلة بصرياً لتطابق كل رقم غرفة مع نوعه الصحيح في نفس الصف دون أي إزاحة صف، وأعد JSON مطابقاً للمخطط فقط.',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            companyName: {
+              type: Type.STRING,
+              description: 'اسم الشركة أو الجهة المستخرج إن وجد في الكشف، وإلا نص فارغ.',
+            },
+            rooms: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  number: {
+                    type: Type.STRING,
+                    description: 'رقم الغرفة بأرقام إنجليزية فقط مثل 107 أو 315.',
+                  },
+                  typeLabel: {
+                    type: Type.STRING,
+                    description: 'الكلمة العربية لنوع الغرفة في نفس الصف: ثلاثي أو رباعي أو خماسي أو سداسي.',
+                  },
+                  type: {
+                    type: Type.STRING,
+                    description: 'نوع الغرفة: 3 للثلاثي، 4 للرباعي، 5 للخماسي، 6 للسداسي.',
+                  },
+                },
+                required: ['number', 'typeLabel', 'type'],
+              },
+            },
+            notes: {
+              type: Type.STRING,
+              description: 'ملاحظات موجزة بالعربية عن جودة القراءة أو إجمالي الغرف المستخرجة.',
+            },
+          },
+          required: ['rooms'],
+        },
+      };
+
+      const isTransientGeminiError = (err: unknown): boolean => {
+        const msg = err instanceof Error ? err.message : String(err ?? '');
+        return /503|500|429|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded|temporarily|ETIMEDOUT|ECONNRESET|fetch failed/i.test(
+          msg
+        );
+      };
+
+      const attempts: Array<{
+        model: string;
+        thinkingLevel: ThinkingLevel;
+        delayMs: number;
+      }> = [
+        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.HIGH, delayMs: 0 },
+        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.MEDIUM, delayMs: 900 },
+        { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.HIGH, delayMs: 1400 },
+      ];
+
+      let response: Awaited<ReturnType<typeof ai.models.generateContent>> | null = null;
+      let lastError: unknown = null;
+
+      for (const attempt of attempts) {
+        if (attempt.delayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, attempt.delayMs));
+        }
+        try {
+          response = await ai.models.generateContent({
+            model: attempt.model,
+            contents: extractRequestContents,
+            config: {
+              ...baseExtractConfig,
+              thinkingConfig: {
+                thinkingLevel: attempt.thinkingLevel,
+              },
+            },
+          });
+          break;
+        } catch (err) {
+          lastError = err;
+          if (!isTransientGeminiError(err)) {
+            throw err;
+          }
+          console.warn(
+            `Gemini transient error on ${attempt.model} (${attempt.thinkingLevel}), trying next fallback...`
+          );
+        }
+      }
+
+      if (!response) {
+        throw lastError ?? new Error('503 UNAVAILABLE');
+      }
+
+      const rawText = (response.text ?? '{}')
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
       let parsed: {
         companyName?: string;
-        rooms?: Array<{ number?: string; type?: string }>;
+        rooms?: Array<{ number?: string; typeLabel?: string; type?: string }>;
         notes?: string;
       };
       try {
         parsed = JSON.parse(rawText);
       } catch {
-        return res.status(502).json({
-          error: 'تعذر تحليل الاستجابة المهيكلة من النموذج. يرجى المحاولة بصورة أوضح.',
-        });
+        const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          try {
+            parsed = JSON.parse(jsonMatch[0]);
+          } catch {
+            return res.status(502).json({
+              error: 'تعذر تحليل الاستجابة المهيكلة من النموذج. يرجى المحاولة بصورة أوضح.',
+            });
+          }
+        } else {
+          return res.status(502).json({
+            error: 'تعذر تحليل الاستجابة المهيكلة من النموذج. يرجى المحاولة بصورة أوضح.',
+          });
+        }
       }
 
       const toWesternDigits = (val: string) =>
@@ -424,22 +525,29 @@ async function startServer() {
           .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
           .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
 
-      const mapRoomType = (rawType: string): '3' | '4' | '5' | '6' => {
-        const clean = toWesternDigits(rawType).trim();
-        if (clean === '3' || clean.includes('ثلاث')) return '3';
-        if (clean === '4' || clean.includes('رباع')) return '4';
-        if (clean === '5' || clean.includes('خماس')) return '5';
-        if (clean === '6' || clean.includes('سداس')) return '6';
+      const mapRoomType = (rawLabel: string, rawType: string): '3' | '4' | '5' | '6' => {
+        for (const candidate of [rawLabel, rawType]) {
+          const clean = toWesternDigits(candidate).trim();
+          if (!clean) continue;
+          if (clean === '3' || clean.includes('ثلاث')) return '3';
+          if (clean === '4' || clean.includes('رباع')) return '4';
+          if (clean === '5' || clean.includes('خماس')) return '5';
+          if (clean === '6' || clean.includes('سداس')) return '6';
+        }
         return '4';
       };
 
       const seenNumbers = new Set<string>();
       const normalizedRooms = Array.isArray(parsed.rooms)
         ? parsed.rooms
-            .map((r) => ({
-              number: toWesternDigits(String(r.number ?? '')).trim().toUpperCase(),
-              type: mapRoomType(String(r.type ?? '')),
-            }))
+            .map((r) => {
+              const rawNum = toWesternDigits(String(r.number ?? '')).toUpperCase();
+              const cleanNum = rawNum.replace(/[^\dA-Z]/g, '').trim();
+              return {
+                number: cleanNum,
+                type: mapRoomType(String(r.typeLabel ?? ''), String(r.type ?? '')),
+              };
+            })
             .filter((r) => {
               if (!r.number || !/\d/.test(r.number)) return false;
               if (seenNumbers.has(r.number)) return false;
@@ -456,9 +564,19 @@ async function startServer() {
       });
     } catch (error) {
       console.error('Gemini extraction error:', error);
-      const message = error instanceof Error ? error.message : 'حدث خطأ غير متوقع أثناء تحليل الصورة.';
+      const rawMessage = error instanceof Error ? error.message : String(error ?? '');
+      if (/503|UNAVAILABLE|high demand|overloaded/i.test(rawMessage)) {
+        return res.status(503).json({
+          error: 'تشهد خدمة قراءة الصور ضغطاً مؤقتاً حالياً، يرجى الضغط على رفع الصورة مرة أخرى بعد ثوانٍ.',
+        });
+      }
+      if (/429|RESOURCE_EXHAUSTED/i.test(rawMessage)) {
+        return res.status(429).json({
+          error: 'تم الوصول للحد المؤقت لطلبات قراءة الصور، يرجى الانتظار قليلاً ثم إعادة المحاولة.',
+        });
+      }
       return res.status(500).json({
-        error: `تعذر تحليل الصورة عبر Gemini: ${message}`,
+        error: `تعذر تحليل الصورة: ${rawMessage || 'حدث خطأ غير متوقع أثناء تحليل الصورة.'}`,
       });
     }
   });
@@ -476,7 +594,11 @@ async function startServer() {
   if (!isHostedProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        watch: null,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -489,8 +611,15 @@ async function startServer() {
     const distPath =
       distCandidates.find((p) => fs.existsSync(path.join(p, 'index.html'))) ||
       path.resolve(process.cwd(), 'dist');
+    app.use((req, res, next) => {
+      if (req.path === '/' || req.path === '/index.html' || req.path === '/sw.js') {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      }
+      next();
+    });
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

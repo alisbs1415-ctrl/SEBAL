@@ -5,6 +5,131 @@ export type RoomType = '3' | '4' | '5' | '6';
 export type RoomStatus = 'available' | 'distributed' | 'departed';
 export type DenominationValue = 500 | 200 | 100 | 50 | 20 | 10 | 5 | 1;
 export type VaultCounts = Record<DenominationValue, number>;
+export type AccountsRiyalDenom = 500 | 200 | 100 | 50 | 20 | 10 | 5 | 2 | 1;
+export type AccountsDollarDenom = 100 | 50 | 20 | 10 | 5 | 1;
+
+export type LeaveType = 'annual' | 'emergency' | 'sick' | 'unpaid' | 'other' | '';
+
+export interface LeaveRequestData {
+  requestDate: string;
+  applicantName: string;
+  jobTitle: string;
+  department: string;
+  telExt: string;
+  startDate: string;
+  endDate: string;
+  vacationDays: string;
+  leaveType: LeaveType;
+  otherReason: string;
+  employeeSignature: string;
+  employeeSignDate: string;
+  managerOpinion: string;
+  managerName: string;
+  managerJobTitle: string;
+  directManagerSignature: string;
+  directManagerDate: string;
+  adminManagerSignature: string;
+  adminManagerDate: string;
+}
+
+export interface PurchaseOrderRow {
+  supplyOrderNo: string;
+  supplierName: string;
+  unitPrice: string;
+  quantity: string;
+  unit: string;
+  itemName: string;
+}
+
+export interface PurchaseOrderData {
+  organizationName: string;
+  hotelName: string;
+  departmentName: string;
+  orderNumber: string;
+  date: string;
+  rows: PurchaseOrderRow[];
+  deptHeadSignature: string;
+  purchasingManagerSignature: string;
+  financeManagerSignature: string;
+  storekeeperSignature: string;
+}
+
+export interface WorkCommencementData {
+  organizationName: string;
+  employeeName: string;
+  jobNumber: string;
+  orgUnit: string;
+  appointmentLetterNo: string;
+  department: string;
+  jobTitle: string;
+  actualStartDate: string;
+  empSignName: string;
+  empSignature: string;
+  empSignDate: string;
+  directManagerSignature: string;
+  payrollAddedDate: string;
+  hrNotes: string;
+  payrollOfficerName: string;
+  payrollOfficerSignature: string;
+  payrollOfficerDate: string;
+  hrManagerName: string;
+  hrManagerSignature: string;
+  hrManagerDate: string;
+}
+
+export interface WorkCompletionData {
+  applicantName: string;
+  jobTitle: string;
+  department: string;
+  telExt: string;
+  workTypeAndDate: string;
+  completionEndDate: string;
+  issueAndRepairDesc: string;
+  employeeSignature: string;
+  employeeSignDate: string;
+  managerOpinion: string;
+  managerName: string;
+  managerJobTitle: string;
+  directManagerSignature: string;
+  directManagerDate: string;
+  adminManagerSignature: string;
+  adminManagerDate: string;
+}
+
+export interface CustodyReceiptRow {
+  itemDetails: string;
+  quantity: string;
+  condition: string;
+  value: string;
+  notes: string;
+}
+
+export interface CustodyReceiptData {
+  organizationAr: string;
+  organizationEn: string;
+  hotelAr: string;
+  hotelEn: string;
+  rows: CustodyReceiptRow[];
+  receiverSignature: string;
+  receiverName: string;
+  receiverDate: string;
+  delivererSignature: string;
+  delivererName: string;
+  delivererDate: string;
+}
+
+export interface AccountsSheetData {
+  date: string;
+  riyalCounts: Record<AccountsRiyalDenom, number>;
+  dollarCounts: Record<AccountsDollarDenom, number>;
+  dollarRate: number;
+  sebalAlmasy: number;
+  sebal: number;
+  sebalPlus: number;
+  insurance: number;
+  accounts: number;
+  signature: string;
+}
 
 export interface RoomItem {
   id: string;
@@ -23,6 +148,232 @@ export interface Company {
   createdAt: number;
 }
 
+export interface SalaryDeductionData {
+  employeeName: string;
+  residencyNumber: string;
+  jobTitle: string;
+  department: string;
+  administration: string;
+  deductionReason: string;
+  deductionRate: string;
+  deductionAmount: string;
+  salaryBefore: string;
+  salaryAfter: string;
+  directManagerSignature: string;
+  directManagerDate: string;
+  hrOfficerSignature: string;
+  hrOfficerDate: string;
+}
+
+export interface FinalSettlementData {
+  employeeName: string;
+  nationality: string;
+  residencyNumber: string;
+  jobTitle: string;
+  department: string;
+  administration: string;
+  hireDate: string;
+  endDate: string;
+  endDay: string;
+  endMonth: string;
+  endYear: string;
+  terminationReason: string;
+  remainingSalary: string;
+  endOfServiceAward: string;
+  leaveAllowance: string;
+  otherEntitlements: string;
+  totalEntitlements: string;
+  deductions: string;
+  netSettlement: string;
+  employeeSignature: string;
+  employeeSignDate: string;
+  directManagerSignature: string;
+  directManagerDate: string;
+  hrAccountantSignature: string;
+  hrAccountantDate: string;
+}
+
+export type EvalGrade = 'A' | 'B' | 'C' | 'D' | '';
+
+export interface EmployeeProfileEducationRow {
+  school: string;
+  fromYear: string;
+  toYear: string;
+  diploma: string;
+}
+
+export interface EmployeeProfileLanguageRow {
+  language: string;
+  spoken: EvalGrade;
+  written: EvalGrade;
+  understood: EvalGrade;
+}
+
+export interface EmployeeProfileEmploymentRow {
+  reasonForLeaving: string;
+  fromDate: string;
+  toDate: string;
+  grossSalary: string;
+  position: string;
+  employerNameAddress: string;
+}
+
+export interface EmployeeProfileReferenceRow {
+  name: string;
+  position: string;
+  address: string;
+  teleNo: string;
+}
+
+export interface EmployeeProfileData {
+  dateEn: string;
+  dateAr: string;
+  positionAppliedEn: string;
+  positionAppliedAr: string;
+  nameEn: string;
+  nameAr: string;
+  dobEn: string;
+  dobAr: string;
+  pobEn: string;
+  pobAr: string;
+  genderEn: string;
+  genderAr: string;
+  nationalityEn: string;
+  nationalityAr: string;
+  religionEn: string;
+  religionAr: string;
+  idCardNoEn: string;
+  idCardNoAr: string;
+  passportNoEn: string;
+  passportNoAr: string;
+  passportIssuedEn: string;
+  passportIssuedAr: string;
+  passportValidEn: string;
+  passportValidAr: string;
+  maritalStatusEn: 'single' | 'married' | 'widow' | 'divorced' | '';
+  maritalStatusAr: 'single' | 'married' | 'widow' | 'divorced' | 'separated' | '';
+  presentAddressEn: string;
+  presentAddressAr: string;
+  teleNoEn: string;
+  teleNoAr: string;
+  familyAtHotelEn: string;
+  familyAtHotelAr: string;
+  emergencyNameEn: string;
+  emergencyNameAr: string;
+  emergencyAddressEn: string;
+  emergencyAddressAr: string;
+  emergencyTeleEn: string;
+  emergencyTeleAr: string;
+  militaryStatusEn: 'exempted' | 'exception' | 'temporary' | '';
+  militaryStatusAr: 'completed' | 'notCalled' | 'finalExempt' | 'tempExempt' | '';
+  militaryTempUntil: string;
+  educationRows: EmployeeProfileEducationRow[];
+  computerSkillEn: string;
+  computerSkillAr: string;
+  hobbiesEn: string;
+  hobbiesAr: string;
+  qualifiedWorkEn: string;
+  qualifiedWorkAr: string;
+  languageRows: EmployeeProfileLanguageRow[];
+  currentlyWorking: 'yes' | 'no' | '';
+  prevEmployerEn: string;
+  prevEmployerAr: string;
+  prevPositionEn: string;
+  prevPositionAr: string;
+  presentSalaryEn: string;
+  presentSalaryAr: string;
+  reasonToChangeEn: string;
+  reasonToChangeAr: string;
+  employmentRows: EmployeeProfileEmploymentRow[];
+  referenceRows: EmployeeProfileReferenceRow[];
+  applicantSignatureAr: string;
+  applicantSignatureEn: string;
+  evalCharacter: EvalGrade;
+  evalAttitude: EvalGrade;
+  evalIntelligence: EvalGrade;
+  evalPresentation: EvalGrade;
+  evalEnglish: EvalGrade;
+  evalOtherLanguage: EvalGrade;
+  evalGeneralKnowledge: EvalGrade;
+  evalPersonality: EvalGrade;
+  hireTitle: string;
+  hireSalary: string;
+  acceptedByDeptHead: string;
+  hrManagerSignature: string;
+  approvedByGeneralManager: string;
+  approvalDate: string;
+}
+
+export type DisbursementPaymentMethod = 'cash' | 'bank' | '';
+
+export interface DisbursementApprovalData {
+  financeDeptRef: string;
+  issueDate: string;
+  applicantName: string;
+  amountNumeric: string;
+  amountWords: string;
+  serviceDescription: string;
+  managementOpinion: string;
+  disbursementYear: string;
+  disbursementMonth: string;
+  disbursementDay: string;
+  paymentMethod: DisbursementPaymentMethod;
+  officerSignature: string;
+  generalManagerSignature: string;
+}
+
+export type ManagerRecordFolder =
+  | 'purchase'
+  | 'commencement'
+  | 'completion'
+  | 'deduction'
+  | 'settlement'
+  | 'profile'
+  | 'disbursement';
+
+export interface ManagerSavedRecord {
+  id: string;
+  folder: ManagerRecordFolder;
+  title: string;
+  subtitle: string;
+  savedAt: number;
+  savedDateStr: string;
+  savedTimeStr: string;
+  searchText: string;
+  purchaseOrder?: PurchaseOrderData;
+  workCommencement?: WorkCommencementData;
+  workCompletion?: WorkCompletionData;
+  salaryDeduction?: SalaryDeductionData;
+  finalSettlement?: FinalSettlementData;
+  employeeProfile?: EmployeeProfileData;
+  disbursementApproval?: DisbursementApprovalData;
+}
+
+export interface AccountsSavedRecord {
+  id: string;
+  title: string;
+  subtitle: string;
+  savedAt: number;
+  savedDateStr: string;
+  savedDayName: string;
+  savedTimeStr: string;
+  searchText: string;
+  accounts: AccountsSheetData;
+}
+
+export interface LeaveSavedRecord {
+  id: string;
+  applicantName: string;
+  title: string;
+  subtitle: string;
+  savedAt: number;
+  savedDateStr: string;
+  savedDayName: string;
+  savedTimeStr: string;
+  searchText: string;
+  leaveRequest: LeaveRequestData;
+}
+
 export interface AppSettings {
   operatorName: string;
 }
@@ -31,6 +382,19 @@ export interface AppState {
   rooms: RoomItem[];
   companies: Company[];
   vault: VaultCounts;
+  accounts: AccountsSheetData;
+  leaveRequest: LeaveRequestData;
+  purchaseOrder: PurchaseOrderData;
+  workCommencement: WorkCommencementData;
+  workCompletion: WorkCompletionData;
+  salaryDeduction: SalaryDeductionData;
+  finalSettlement: FinalSettlementData;
+  employeeProfile: EmployeeProfileData;
+  disbursementApproval: DisbursementApprovalData;
+  custodyReceipt: CustodyReceiptData;
+  managerArchive: ManagerSavedRecord[];
+  accountsArchive: AccountsSavedRecord[];
+  leaveArchive: LeaveSavedRecord[];
   settings: AppSettings;
 }
 
@@ -53,6 +417,8 @@ const DATA_FILE = path.join(DATA_DIR, 'workspace-state.json');
 const MAX_HISTORY = 20;
 
 const DENOMS: DenominationValue[] = [500, 200, 100, 50, 20, 10, 5, 1];
+const ACCOUNTS_RIYAL_DENOMS: AccountsRiyalDenom[] = [500, 200, 100, 50, 20, 10, 5, 2, 1];
+const ACCOUNTS_DOLLAR_DENOMS: AccountsDollarDenom[] = [100, 50, 20, 10, 5, 1];
 const VALID_TYPES = new Set<RoomType>(['3', '4', '5', '6']);
 const VALID_STATUSES = new Set<RoomStatus>(['available', 'distributed', 'departed']);
 
@@ -66,6 +432,323 @@ function createEmptyVault(): VaultCounts {
     10: 0,
     5: 0,
     1: 0,
+  };
+}
+
+function createEmptyAccountsSheet(): AccountsSheetData {
+  const now = new Date();
+  const date = `${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')}/${now.getFullYear()}`;
+  return {
+    date,
+    riyalCounts: { 500: 0, 200: 0, 100: 0, 50: 0, 20: 0, 10: 0, 5: 0, 2: 0, 1: 0 },
+    dollarCounts: { 100: 0, 50: 0, 20: 0, 10: 0, 5: 0, 1: 0 },
+    dollarRate: 3.72,
+    sebalAlmasy: 0,
+    sebal: 0,
+    sebalPlus: 0,
+    insurance: 0,
+    accounts: 0,
+    signature: '',
+  };
+}
+
+function createEmptyLeaveRequest(): LeaveRequestData {
+  const now = new Date();
+  const requestDate = `${now.getFullYear()}/${now.getMonth() + 1}/${now.getDate()}`;
+  return {
+    requestDate,
+    applicantName: '',
+    jobTitle: '',
+    department: '',
+    telExt: '',
+    startDate: '',
+    endDate: '',
+    vacationDays: '',
+    leaveType: '',
+    otherReason: '',
+    employeeSignature: '',
+    employeeSignDate: '',
+    managerOpinion: '',
+    managerName: '',
+    managerJobTitle: '',
+    directManagerSignature: '',
+    directManagerDate: '',
+    adminManagerSignature: '',
+    adminManagerDate: '',
+  };
+}
+
+function createEmptyPurchaseRow(): PurchaseOrderRow {
+  return {
+    supplyOrderNo: '',
+    supplierName: '',
+    unitPrice: '',
+    quantity: '',
+    unit: '',
+    itemName: '',
+  };
+}
+
+function createEmptyPurchaseOrder(): PurchaseOrderData {
+  const now = new Date();
+  const date = `${now.getFullYear()} / ${now.getMonth() + 1} / ${now.getDate()}`;
+  return {
+    organizationName: 'مؤسسة طارق المطرفي لخدمات المعتمرين وإدارة الفنادق',
+    hotelName: 'فندق سبال بلس',
+    departmentName: 'الإدارة المالية',
+    orderNumber: '',
+    date,
+    rows: Array.from({ length: 20 }, () => createEmptyPurchaseRow()),
+    deptHeadSignature: '',
+    purchasingManagerSignature: '',
+    financeManagerSignature: '',
+    storekeeperSignature: '',
+  };
+}
+
+function createEmptyWorkCommencement(): WorkCommencementData {
+  return {
+    organizationName: 'مؤسسة طارق مرزوق المطرفي',
+    employeeName: '',
+    jobNumber: '',
+    orgUnit: '',
+    appointmentLetterNo: '',
+    department: '',
+    jobTitle: '',
+    actualStartDate: '',
+    empSignName: '',
+    empSignature: '',
+    empSignDate: '',
+    directManagerSignature: '',
+    payrollAddedDate: '',
+    hrNotes: '',
+    payrollOfficerName: '',
+    payrollOfficerSignature: '',
+    payrollOfficerDate: '',
+    hrManagerName: '',
+    hrManagerSignature: '',
+    hrManagerDate: '',
+  };
+}
+
+function createEmptyWorkCompletion(): WorkCompletionData {
+  return {
+    applicantName: '',
+    jobTitle: '',
+    department: '',
+    telExt: '',
+    workTypeAndDate: '',
+    completionEndDate: '',
+    issueAndRepairDesc: '',
+    employeeSignature: '',
+    employeeSignDate: '',
+    managerOpinion: '',
+    managerName: '',
+    managerJobTitle: '',
+    directManagerSignature: '',
+    directManagerDate: '',
+    adminManagerSignature: '',
+    adminManagerDate: '',
+  };
+}
+
+function createEmptySalaryDeduction(): SalaryDeductionData {
+  return {
+    employeeName: '',
+    residencyNumber: '',
+    jobTitle: '',
+    department: '',
+    administration: '',
+    deductionReason: '',
+    deductionRate: '',
+    deductionAmount: '',
+    salaryBefore: '',
+    salaryAfter: '',
+    directManagerSignature: '',
+    directManagerDate: '',
+    hrOfficerSignature: '',
+    hrOfficerDate: '',
+  };
+}
+
+function createEmptyFinalSettlement(): FinalSettlementData {
+  return {
+    employeeName: '',
+    nationality: 'مصري الجنسية',
+    residencyNumber: '',
+    jobTitle: '',
+    department: '',
+    administration: '',
+    hireDate: '',
+    endDate: '',
+    endDay: '',
+    endMonth: '',
+    endYear: '',
+    terminationReason: '',
+    remainingSalary: '',
+    endOfServiceAward: '',
+    leaveAllowance: '',
+    otherEntitlements: '',
+    totalEntitlements: '',
+    deductions: '',
+    netSettlement: '',
+    employeeSignature: '',
+    employeeSignDate: '',
+    directManagerSignature: '',
+    directManagerDate: '',
+    hrAccountantSignature: '',
+    hrAccountantDate: '',
+  };
+}
+
+function createEmptyEmployeeProfile(): EmployeeProfileData {
+  return {
+    dateEn: '',
+    dateAr: '',
+    positionAppliedEn: '',
+    positionAppliedAr: '',
+    nameEn: '',
+    nameAr: '',
+    dobEn: '',
+    dobAr: '',
+    pobEn: '',
+    pobAr: '',
+    genderEn: '',
+    genderAr: '',
+    nationalityEn: '',
+    nationalityAr: '',
+    religionEn: '',
+    religionAr: '',
+    idCardNoEn: '',
+    idCardNoAr: '',
+    passportNoEn: '',
+    passportNoAr: '',
+    passportIssuedEn: '',
+    passportIssuedAr: '',
+    passportValidEn: '',
+    passportValidAr: '',
+    maritalStatusEn: '',
+    maritalStatusAr: '',
+    presentAddressEn: '',
+    presentAddressAr: '',
+    teleNoEn: '',
+    teleNoAr: '',
+    familyAtHotelEn: '',
+    familyAtHotelAr: '',
+    emergencyNameEn: '',
+    emergencyNameAr: '',
+    emergencyAddressEn: '',
+    emergencyAddressAr: '',
+    emergencyTeleEn: '',
+    emergencyTeleAr: '',
+    militaryStatusEn: '',
+    militaryStatusAr: '',
+    militaryTempUntil: '',
+    educationRows: Array.from({ length: 2 }, () => ({
+      school: '',
+      fromYear: '',
+      toYear: '',
+      diploma: '',
+    })),
+    computerSkillEn: '',
+    computerSkillAr: '',
+    hobbiesEn: '',
+    hobbiesAr: '',
+    qualifiedWorkEn: '',
+    qualifiedWorkAr: '',
+    languageRows: Array.from({ length: 3 }, () => ({
+      language: '',
+      spoken: '',
+      written: '',
+      understood: '',
+    })),
+    currentlyWorking: '',
+    prevEmployerEn: '',
+    prevEmployerAr: '',
+    prevPositionEn: '',
+    prevPositionAr: '',
+    presentSalaryEn: '',
+    presentSalaryAr: '',
+    reasonToChangeEn: '',
+    reasonToChangeAr: '',
+    employmentRows: Array.from({ length: 4 }, () => ({
+      reasonForLeaving: '',
+      fromDate: '',
+      toDate: '',
+      grossSalary: '',
+      position: '',
+      employerNameAddress: '',
+    })),
+    referenceRows: Array.from({ length: 2 }, () => ({
+      name: '',
+      position: '',
+      address: '',
+      teleNo: '',
+    })),
+    applicantSignatureAr: '',
+    applicantSignatureEn: '',
+    evalCharacter: '',
+    evalAttitude: '',
+    evalIntelligence: '',
+    evalPresentation: '',
+    evalEnglish: '',
+    evalOtherLanguage: '',
+    evalGeneralKnowledge: '',
+    evalPersonality: '',
+    hireTitle: '',
+    hireSalary: '',
+    acceptedByDeptHead: '',
+    hrManagerSignature: '',
+    approvedByGeneralManager: '',
+    approvalDate: '',
+  };
+}
+
+function createEmptyDisbursementApproval(): DisbursementApprovalData {
+  const now = new Date();
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  return {
+    financeDeptRef: '',
+    issueDate: `${yyyy}/${mm}/${dd}`,
+    applicantName: '',
+    amountNumeric: '',
+    amountWords: '',
+    serviceDescription: '',
+    managementOpinion: '',
+    disbursementYear: String(yyyy),
+    disbursementMonth: '',
+    disbursementDay: '',
+    paymentMethod: '',
+    officerSignature: '',
+    generalManagerSignature: '',
+  };
+}
+
+function createEmptyCustodyRow(): CustodyReceiptRow {
+  return {
+    itemDetails: '',
+    quantity: '',
+    condition: '',
+    value: '',
+    notes: '',
+  };
+}
+
+function createEmptyCustodyReceipt(): CustodyReceiptData {
+  return {
+    organizationAr: 'مؤسسة طارق المطرفي',
+    organizationEn: 'Tariq Al-Mutrafi Establishment',
+    hotelAr: 'فندق سبال بلس',
+    hotelEn: 'Sebal Plus Hotel',
+    rows: Array.from({ length: 5 }, () => createEmptyCustodyRow()),
+    receiverSignature: '',
+    receiverName: '',
+    receiverDate: '',
+    delivererSignature: '',
+    delivererName: '',
+    delivererDate: '',
   };
 }
 
@@ -120,6 +803,19 @@ function createInitialSeedState(): AppState {
     rooms,
     companies,
     vault: createEmptyVault(),
+    accounts: createEmptyAccountsSheet(),
+    leaveRequest: createEmptyLeaveRequest(),
+    purchaseOrder: createEmptyPurchaseOrder(),
+    workCommencement: createEmptyWorkCommencement(),
+    workCompletion: createEmptyWorkCompletion(),
+    salaryDeduction: createEmptySalaryDeduction(),
+    finalSettlement: createEmptyFinalSettlement(),
+    employeeProfile: createEmptyEmployeeProfile(),
+    disbursementApproval: createEmptyDisbursementApproval(),
+    custodyReceipt: createEmptyCustodyReceipt(),
+    managerArchive: [],
+    accountsArchive: [],
+    leaveArchive: [],
     settings: {
       operatorName: 'ali',
     },
@@ -178,10 +874,664 @@ export function sanitizeAppState(raw: unknown): AppState {
       ? input.settings.operatorName.trim()
       : 'ali';
 
+  const baseAccounts = createEmptyAccountsSheet();
+  const rawAcc = (input.accounts && typeof input.accounts === 'object' ? input.accounts : {}) as Partial<AccountsSheetData>;
+  const safeNum = (val: unknown, fallback = 0) => {
+    const n = Number(val);
+    return Number.isFinite(n) && n >= 0 ? n : fallback;
+  };
+  const riyalCounts = { ...baseAccounts.riyalCounts };
+  const rawRiyal = (rawAcc.riyalCounts && typeof rawAcc.riyalCounts === 'object' ? rawAcc.riyalCounts : {}) as Record<string, unknown>;
+  for (const d of ACCOUNTS_RIYAL_DENOMS) {
+    riyalCounts[d] = Math.floor(safeNum(rawRiyal[String(d)], 0));
+  }
+  const dollarCounts = { ...baseAccounts.dollarCounts };
+  const rawDollar = (rawAcc.dollarCounts && typeof rawAcc.dollarCounts === 'object' ? rawAcc.dollarCounts : {}) as Record<string, unknown>;
+  for (const d of ACCOUNTS_DOLLAR_DENOMS) {
+    dollarCounts[d] = Math.floor(safeNum(rawDollar[String(d)], 0));
+  }
+  const dollarRateNum = Number(rawAcc.dollarRate);
+  const accounts: AccountsSheetData = {
+    date: typeof rawAcc.date === 'string' && rawAcc.date.trim() ? rawAcc.date.trim() : baseAccounts.date,
+    riyalCounts,
+    dollarCounts,
+    dollarRate: Number.isFinite(dollarRateNum) && dollarRateNum > 0 ? dollarRateNum : 3.72,
+    sebalAlmasy: safeNum(rawAcc.sebalAlmasy, 0),
+    sebal: safeNum(rawAcc.sebal, 0),
+    sebalPlus: safeNum(rawAcc.sebalPlus, 0),
+    insurance: safeNum(rawAcc.insurance, 0),
+    accounts: safeNum(rawAcc.accounts, 0),
+    signature: typeof rawAcc.signature === 'string' ? rawAcc.signature : '',
+  };
+
+  const baseLeave = createEmptyLeaveRequest();
+  const rawLeave = (
+    input.leaveRequest && typeof input.leaveRequest === 'object' ? input.leaveRequest : {}
+  ) as Partial<LeaveRequestData>;
+  const safeStr = (v: unknown, fb = '') => (typeof v === 'string' ? v : fb);
+  const validLeaveTypes = new Set<LeaveType>(['annual', 'emergency', 'sick', 'unpaid', 'other', '']);
+  const leaveRequest: LeaveRequestData = {
+    requestDate: safeStr(rawLeave.requestDate, baseLeave.requestDate) || baseLeave.requestDate,
+    applicantName: safeStr(rawLeave.applicantName),
+    jobTitle: safeStr(rawLeave.jobTitle),
+    department: safeStr(rawLeave.department),
+    telExt: safeStr(rawLeave.telExt),
+    startDate: safeStr(rawLeave.startDate),
+    endDate: safeStr(rawLeave.endDate),
+    vacationDays: safeStr(rawLeave.vacationDays),
+    leaveType: validLeaveTypes.has(rawLeave.leaveType as LeaveType)
+      ? (rawLeave.leaveType as LeaveType)
+      : '',
+    otherReason: safeStr(rawLeave.otherReason),
+    employeeSignature: safeStr(rawLeave.employeeSignature),
+    employeeSignDate: safeStr(rawLeave.employeeSignDate),
+    managerOpinion: safeStr(rawLeave.managerOpinion),
+    managerName: safeStr(rawLeave.managerName),
+    managerJobTitle: safeStr(rawLeave.managerJobTitle),
+    directManagerSignature: safeStr(rawLeave.directManagerSignature),
+    directManagerDate: safeStr(rawLeave.directManagerDate),
+    adminManagerSignature: safeStr(rawLeave.adminManagerSignature),
+    adminManagerDate: safeStr(rawLeave.adminManagerDate),
+  };
+
+  const basePo = createEmptyPurchaseOrder();
+  const rawPo = (
+    input.purchaseOrder && typeof input.purchaseOrder === 'object' ? input.purchaseOrder : {}
+  ) as Partial<PurchaseOrderData>;
+  const rawRows = Array.isArray(rawPo.rows) ? rawPo.rows : [];
+  const poRows: PurchaseOrderRow[] = Array.from(
+    { length: Math.max(20, Math.min(rawRows.length, 60)) },
+    (_, idx) => {
+      const r = (rawRows[idx] && typeof rawRows[idx] === 'object'
+        ? rawRows[idx]
+        : {}) as Partial<PurchaseOrderRow>;
+      return {
+        supplyOrderNo: safeStr(r.supplyOrderNo),
+        supplierName: safeStr(r.supplierName),
+        unitPrice: safeStr(r.unitPrice),
+        quantity: safeStr(r.quantity),
+        unit: safeStr(r.unit),
+        itemName: safeStr(r.itemName),
+      };
+    }
+  );
+  const purchaseOrder: PurchaseOrderData = {
+    organizationName: safeStr(rawPo.organizationName, basePo.organizationName) || basePo.organizationName,
+    hotelName: safeStr(rawPo.hotelName, basePo.hotelName),
+    departmentName: safeStr(rawPo.departmentName, basePo.departmentName),
+    orderNumber: safeStr(rawPo.orderNumber),
+    date: safeStr(rawPo.date, basePo.date) || basePo.date,
+    rows: poRows,
+    deptHeadSignature: safeStr(rawPo.deptHeadSignature),
+    purchasingManagerSignature: safeStr(rawPo.purchasingManagerSignature),
+    financeManagerSignature: safeStr(rawPo.financeManagerSignature),
+    storekeeperSignature: safeStr(rawPo.storekeeperSignature),
+  };
+
+  const baseWork = createEmptyWorkCommencement();
+  const rawWork = (
+    input.workCommencement && typeof input.workCommencement === 'object'
+      ? input.workCommencement
+      : {}
+  ) as Partial<WorkCommencementData>;
+  const workCommencement: WorkCommencementData = {
+    organizationName:
+      safeStr(rawWork.organizationName, baseWork.organizationName) || baseWork.organizationName,
+    employeeName: safeStr(rawWork.employeeName),
+    jobNumber: safeStr(rawWork.jobNumber),
+    orgUnit: safeStr(rawWork.orgUnit),
+    appointmentLetterNo: safeStr(rawWork.appointmentLetterNo),
+    department: safeStr(rawWork.department),
+    jobTitle: safeStr(rawWork.jobTitle),
+    actualStartDate: safeStr(rawWork.actualStartDate),
+    empSignName: safeStr(rawWork.empSignName),
+    empSignature: safeStr(rawWork.empSignature),
+    empSignDate: safeStr(rawWork.empSignDate),
+    directManagerSignature: safeStr(rawWork.directManagerSignature),
+    payrollAddedDate: safeStr(rawWork.payrollAddedDate),
+    hrNotes: safeStr(rawWork.hrNotes),
+    payrollOfficerName: safeStr(rawWork.payrollOfficerName),
+    payrollOfficerSignature: safeStr(rawWork.payrollOfficerSignature),
+    payrollOfficerDate: safeStr(rawWork.payrollOfficerDate),
+    hrManagerName: safeStr(rawWork.hrManagerName),
+    hrManagerSignature: safeStr(rawWork.hrManagerSignature),
+    hrManagerDate: safeStr(rawWork.hrManagerDate),
+  };
+
+  const baseCompletion = createEmptyWorkCompletion();
+  const rawCompletion = (
+    input.workCompletion && typeof input.workCompletion === 'object'
+      ? input.workCompletion
+      : {}
+  ) as Partial<WorkCompletionData>;
+  const workCompletion: WorkCompletionData = {
+    applicantName: safeStr(rawCompletion.applicantName, baseCompletion.applicantName),
+    jobTitle: safeStr(rawCompletion.jobTitle),
+    department: safeStr(rawCompletion.department),
+    telExt: safeStr(rawCompletion.telExt),
+    workTypeAndDate: safeStr(rawCompletion.workTypeAndDate),
+    completionEndDate: safeStr(rawCompletion.completionEndDate),
+    issueAndRepairDesc: safeStr(rawCompletion.issueAndRepairDesc),
+    employeeSignature: safeStr(rawCompletion.employeeSignature),
+    employeeSignDate: safeStr(rawCompletion.employeeSignDate),
+    managerOpinion: safeStr(rawCompletion.managerOpinion),
+    managerName: safeStr(rawCompletion.managerName),
+    managerJobTitle: safeStr(rawCompletion.managerJobTitle),
+    directManagerSignature: safeStr(rawCompletion.directManagerSignature),
+    directManagerDate: safeStr(rawCompletion.directManagerDate),
+    adminManagerSignature: safeStr(rawCompletion.adminManagerSignature),
+    adminManagerDate: safeStr(rawCompletion.adminManagerDate),
+  };
+
+  const baseCustody = createEmptyCustodyReceipt();
+  const rawCustody = (
+    input.custodyReceipt && typeof input.custodyReceipt === 'object'
+      ? input.custodyReceipt
+      : {}
+  ) as Partial<CustodyReceiptData>;
+  const rawCustodyRows = Array.isArray(rawCustody.rows) ? rawCustody.rows : [];
+  const custodyRows: CustodyReceiptRow[] = Array.from(
+    { length: Math.max(5, Math.min(rawCustodyRows.length, 40)) },
+    (_, idx) => {
+      const r = (rawCustodyRows[idx] && typeof rawCustodyRows[idx] === 'object'
+        ? rawCustodyRows[idx]
+        : {}) as Partial<CustodyReceiptRow>;
+      return {
+        itemDetails: safeStr(r.itemDetails),
+        quantity: safeStr(r.quantity),
+        condition: safeStr(r.condition),
+        value: safeStr(r.value),
+        notes: safeStr(r.notes),
+      };
+    }
+  );
+  const custodyReceipt: CustodyReceiptData = {
+    organizationAr:
+      safeStr(rawCustody.organizationAr, baseCustody.organizationAr) ||
+      baseCustody.organizationAr,
+    organizationEn:
+      safeStr(rawCustody.organizationEn, baseCustody.organizationEn) ||
+      baseCustody.organizationEn,
+    hotelAr: safeStr(rawCustody.hotelAr, baseCustody.hotelAr) || baseCustody.hotelAr,
+    hotelEn: safeStr(rawCustody.hotelEn, baseCustody.hotelEn) || baseCustody.hotelEn,
+    rows: custodyRows,
+    receiverSignature: safeStr(rawCustody.receiverSignature),
+    receiverName: safeStr(rawCustody.receiverName),
+    receiverDate: safeStr(rawCustody.receiverDate),
+    delivererSignature: safeStr(rawCustody.delivererSignature),
+    delivererName: safeStr(rawCustody.delivererName),
+    delivererDate: safeStr(rawCustody.delivererDate),
+  };
+
+  const sanitizeSd = (rawItem: unknown): SalaryDeductionData => {
+    const rS = (rawItem && typeof rawItem === 'object' ? rawItem : {}) as Partial<SalaryDeductionData>;
+    return {
+      employeeName: safeStr(rS.employeeName),
+      residencyNumber: safeStr(rS.residencyNumber),
+      jobTitle: safeStr(rS.jobTitle),
+      department: safeStr(rS.department),
+      administration: safeStr(rS.administration),
+      deductionReason: safeStr(rS.deductionReason),
+      deductionRate: safeStr(rS.deductionRate),
+      deductionAmount: safeStr(rS.deductionAmount),
+      salaryBefore: safeStr(rS.salaryBefore),
+      salaryAfter: safeStr(rS.salaryAfter),
+      directManagerSignature: safeStr(rS.directManagerSignature),
+      directManagerDate: safeStr(rS.directManagerDate),
+      hrOfficerSignature: safeStr(rS.hrOfficerSignature),
+      hrOfficerDate: safeStr(rS.hrOfficerDate),
+    };
+  };
+
+  const salaryDeduction: SalaryDeductionData = sanitizeSd(input.salaryDeduction);
+
+  const sanitizeFs = (rawItem: unknown): FinalSettlementData => {
+    const rF = (rawItem && typeof rawItem === 'object' ? rawItem : {}) as Partial<FinalSettlementData>;
+    return {
+      employeeName: safeStr(rF.employeeName),
+      nationality: safeStr(rF.nationality, 'مصري الجنسية'),
+      residencyNumber: safeStr(rF.residencyNumber),
+      jobTitle: safeStr(rF.jobTitle),
+      department: safeStr(rF.department),
+      administration: safeStr(rF.administration),
+      hireDate: safeStr(rF.hireDate),
+      endDate: safeStr(rF.endDate),
+      endDay: safeStr(rF.endDay),
+      endMonth: safeStr(rF.endMonth),
+      endYear: safeStr(rF.endYear),
+      terminationReason: safeStr(rF.terminationReason),
+      remainingSalary: safeStr(rF.remainingSalary),
+      endOfServiceAward: safeStr(rF.endOfServiceAward),
+      leaveAllowance: safeStr(rF.leaveAllowance),
+      otherEntitlements: safeStr(rF.otherEntitlements),
+      totalEntitlements: safeStr(rF.totalEntitlements),
+      deductions: safeStr(rF.deductions),
+      netSettlement: safeStr(rF.netSettlement),
+      employeeSignature: safeStr(rF.employeeSignature),
+      employeeSignDate: safeStr(rF.employeeSignDate),
+      directManagerSignature: safeStr(rF.directManagerSignature),
+      directManagerDate: safeStr(rF.directManagerDate),
+      hrAccountantSignature: safeStr(rF.hrAccountantSignature),
+      hrAccountantDate: safeStr(rF.hrAccountantDate),
+    };
+  };
+
+  const finalSettlement: FinalSettlementData = sanitizeFs(input.finalSettlement);
+
+  const validGrades = new Set<EvalGrade>(['A', 'B', 'C', 'D', '']);
+  const safeGrade = (v: unknown): EvalGrade =>
+    validGrades.has(v as EvalGrade) ? (v as EvalGrade) : '';
+  const sanitizeEp = (rawItem: unknown): EmployeeProfileData => {
+    const rE = (rawItem && typeof rawItem === 'object' ? rawItem : {}) as Partial<EmployeeProfileData>;
+    const rawEdu = Array.isArray(rE.educationRows) ? rE.educationRows : [];
+    const rawLang = Array.isArray(rE.languageRows) ? rE.languageRows : [];
+    const rawEmp = Array.isArray(rE.employmentRows) ? rE.employmentRows : [];
+    const rawRef = Array.isArray(rE.referenceRows) ? rE.referenceRows : [];
+    return {
+      dateEn: safeStr(rE.dateEn),
+      dateAr: safeStr(rE.dateAr),
+      positionAppliedEn: safeStr(rE.positionAppliedEn),
+      positionAppliedAr: safeStr(rE.positionAppliedAr),
+      nameEn: safeStr(rE.nameEn),
+      nameAr: safeStr(rE.nameAr),
+      dobEn: safeStr(rE.dobEn),
+      dobAr: safeStr(rE.dobAr),
+      pobEn: safeStr(rE.pobEn),
+      pobAr: safeStr(rE.pobAr),
+      genderEn: safeStr(rE.genderEn),
+      genderAr: safeStr(rE.genderAr),
+      nationalityEn: safeStr(rE.nationalityEn),
+      nationalityAr: safeStr(rE.nationalityAr),
+      religionEn: safeStr(rE.religionEn),
+      religionAr: safeStr(rE.religionAr),
+      idCardNoEn: safeStr(rE.idCardNoEn),
+      idCardNoAr: safeStr(rE.idCardNoAr),
+      passportNoEn: safeStr(rE.passportNoEn),
+      passportNoAr: safeStr(rE.passportNoAr),
+      passportIssuedEn: safeStr(rE.passportIssuedEn),
+      passportIssuedAr: safeStr(rE.passportIssuedAr),
+      passportValidEn: safeStr(rE.passportValidEn),
+      passportValidAr: safeStr(rE.passportValidAr),
+      maritalStatusEn:
+        rE.maritalStatusEn === 'single' ||
+        rE.maritalStatusEn === 'married' ||
+        rE.maritalStatusEn === 'widow' ||
+        rE.maritalStatusEn === 'divorced'
+          ? rE.maritalStatusEn
+          : '',
+      maritalStatusAr:
+        rE.maritalStatusAr === 'single' ||
+        rE.maritalStatusAr === 'married' ||
+        rE.maritalStatusAr === 'widow' ||
+        rE.maritalStatusAr === 'divorced' ||
+        rE.maritalStatusAr === 'separated'
+          ? rE.maritalStatusAr
+          : '',
+      presentAddressEn: safeStr(rE.presentAddressEn),
+      presentAddressAr: safeStr(rE.presentAddressAr),
+      teleNoEn: safeStr(rE.teleNoEn),
+      teleNoAr: safeStr(rE.teleNoAr),
+      familyAtHotelEn: safeStr(rE.familyAtHotelEn),
+      familyAtHotelAr: safeStr(rE.familyAtHotelAr),
+      emergencyNameEn: safeStr(rE.emergencyNameEn),
+      emergencyNameAr: safeStr(rE.emergencyNameAr),
+      emergencyAddressEn: safeStr(rE.emergencyAddressEn),
+      emergencyAddressAr: safeStr(rE.emergencyAddressAr),
+      emergencyTeleEn: safeStr(rE.emergencyTeleEn),
+      emergencyTeleAr: safeStr(rE.emergencyTeleAr),
+      militaryStatusEn:
+        rE.militaryStatusEn === 'exempted' ||
+        rE.militaryStatusEn === 'exception' ||
+        rE.militaryStatusEn === 'temporary'
+          ? rE.militaryStatusEn
+          : '',
+      militaryStatusAr:
+        rE.militaryStatusAr === 'completed' ||
+        rE.militaryStatusAr === 'notCalled' ||
+        rE.militaryStatusAr === 'finalExempt' ||
+        rE.militaryStatusAr === 'tempExempt'
+          ? rE.militaryStatusAr
+          : '',
+      militaryTempUntil: safeStr(rE.militaryTempUntil),
+      educationRows: Array.from({ length: 2 }, (_, idx) => {
+        const row = (rawEdu[idx] && typeof rawEdu[idx] === 'object' ? rawEdu[idx] : {}) as Partial<EmployeeProfileEducationRow>;
+        return {
+          school: safeStr(row.school),
+          fromYear: safeStr(row.fromYear),
+          toYear: safeStr(row.toYear),
+          diploma: safeStr(row.diploma),
+        };
+      }),
+      computerSkillEn: safeStr(rE.computerSkillEn),
+      computerSkillAr: safeStr(rE.computerSkillAr),
+      hobbiesEn: safeStr(rE.hobbiesEn),
+      hobbiesAr: safeStr(rE.hobbiesAr),
+      qualifiedWorkEn: safeStr(rE.qualifiedWorkEn),
+      qualifiedWorkAr: safeStr(rE.qualifiedWorkAr),
+      languageRows: Array.from({ length: 3 }, (_, idx) => {
+        const row = (rawLang[idx] && typeof rawLang[idx] === 'object' ? rawLang[idx] : {}) as Partial<EmployeeProfileLanguageRow>;
+        return {
+          language: safeStr(row.language),
+          spoken: safeGrade(row.spoken),
+          written: safeGrade(row.written),
+          understood: safeGrade(row.understood),
+        };
+      }),
+      currentlyWorking:
+        rE.currentlyWorking === 'yes' || rE.currentlyWorking === 'no' ? rE.currentlyWorking : '',
+      prevEmployerEn: safeStr(rE.prevEmployerEn),
+      prevEmployerAr: safeStr(rE.prevEmployerAr),
+      prevPositionEn: safeStr(rE.prevPositionEn),
+      prevPositionAr: safeStr(rE.prevPositionAr),
+      presentSalaryEn: safeStr(rE.presentSalaryEn),
+      presentSalaryAr: safeStr(rE.presentSalaryAr),
+      reasonToChangeEn: safeStr(rE.reasonToChangeEn),
+      reasonToChangeAr: safeStr(rE.reasonToChangeAr),
+      employmentRows: Array.from({ length: 4 }, (_, idx) => {
+        const row = (rawEmp[idx] && typeof rawEmp[idx] === 'object' ? rawEmp[idx] : {}) as Partial<EmployeeProfileEmploymentRow>;
+        return {
+          reasonForLeaving: safeStr(row.reasonForLeaving),
+          fromDate: safeStr(row.fromDate),
+          toDate: safeStr(row.toDate),
+          grossSalary: safeStr(row.grossSalary),
+          position: safeStr(row.position),
+          employerNameAddress: safeStr(row.employerNameAddress),
+        };
+      }),
+      referenceRows: Array.from({ length: 2 }, (_, idx) => {
+        const row = (rawRef[idx] && typeof rawRef[idx] === 'object' ? rawRef[idx] : {}) as Partial<EmployeeProfileReferenceRow>;
+        return {
+          name: safeStr(row.name),
+          position: safeStr(row.position),
+          address: safeStr(row.address),
+          teleNo: safeStr(row.teleNo),
+        };
+      }),
+      applicantSignatureAr: safeStr(rE.applicantSignatureAr),
+      applicantSignatureEn: safeStr(rE.applicantSignatureEn),
+      evalCharacter: safeGrade(rE.evalCharacter),
+      evalAttitude: safeGrade(rE.evalAttitude),
+      evalIntelligence: safeGrade(rE.evalIntelligence),
+      evalPresentation: safeGrade(rE.evalPresentation),
+      evalEnglish: safeGrade(rE.evalEnglish),
+      evalOtherLanguage: safeGrade(rE.evalOtherLanguage),
+      evalGeneralKnowledge: safeGrade(rE.evalGeneralKnowledge),
+      evalPersonality: safeGrade(rE.evalPersonality),
+      hireTitle: safeStr(rE.hireTitle),
+      hireSalary: safeStr(rE.hireSalary),
+      acceptedByDeptHead: safeStr(rE.acceptedByDeptHead),
+      hrManagerSignature: safeStr(rE.hrManagerSignature),
+      approvedByGeneralManager: safeStr(rE.approvedByGeneralManager),
+      approvalDate: safeStr(rE.approvalDate),
+    };
+  };
+
+  const employeeProfile: EmployeeProfileData = sanitizeEp(input.employeeProfile);
+
+  const baseDa = createEmptyDisbursementApproval();
+  const sanitizeDa = (rawItem: unknown): DisbursementApprovalData => {
+    const rD = (rawItem && typeof rawItem === 'object' ? rawItem : {}) as Partial<DisbursementApprovalData>;
+    return {
+      financeDeptRef: safeStr(rD.financeDeptRef),
+      issueDate: safeStr(rD.issueDate, baseDa.issueDate) || baseDa.issueDate,
+      applicantName: safeStr(rD.applicantName),
+      amountNumeric: safeStr(rD.amountNumeric),
+      amountWords: safeStr(rD.amountWords),
+      serviceDescription: safeStr(rD.serviceDescription),
+      managementOpinion: safeStr(rD.managementOpinion),
+      disbursementYear: safeStr(rD.disbursementYear, baseDa.disbursementYear) || baseDa.disbursementYear,
+      disbursementMonth: safeStr(rD.disbursementMonth),
+      disbursementDay: safeStr(rD.disbursementDay),
+      paymentMethod:
+        rD.paymentMethod === 'cash' || rD.paymentMethod === 'bank' ? rD.paymentMethod : '',
+      officerSignature: safeStr(rD.officerSignature),
+      generalManagerSignature: safeStr(rD.generalManagerSignature),
+    };
+  };
+  const disbursementApproval: DisbursementApprovalData = sanitizeDa(input.disbursementApproval);
+
+  const validFolders = new Set<ManagerRecordFolder>([
+    'purchase',
+    'commencement',
+    'completion',
+    'deduction',
+    'settlement',
+    'profile',
+    'disbursement',
+  ]);
+  const sanitizePo = (rawItem: unknown): PurchaseOrderData => {
+    const rPo = (rawItem && typeof rawItem === 'object' ? rawItem : {}) as Partial<PurchaseOrderData>;
+    const rRows = Array.isArray(rPo.rows) ? rPo.rows : [];
+    return {
+      organizationName: safeStr(rPo.organizationName, basePo.organizationName) || basePo.organizationName,
+      hotelName: safeStr(rPo.hotelName, basePo.hotelName),
+      departmentName: safeStr(rPo.departmentName, basePo.departmentName),
+      orderNumber: safeStr(rPo.orderNumber),
+      date: safeStr(rPo.date, basePo.date) || basePo.date,
+      rows: Array.from({ length: Math.max(20, Math.min(rRows.length, 60)) }, (_, idx) => {
+        const r = (rRows[idx] && typeof rRows[idx] === 'object' ? rRows[idx] : {}) as Partial<PurchaseOrderRow>;
+        return {
+          supplyOrderNo: safeStr(r.supplyOrderNo),
+          supplierName: safeStr(r.supplierName),
+          unitPrice: safeStr(r.unitPrice),
+          quantity: safeStr(r.quantity),
+          unit: safeStr(r.unit),
+          itemName: safeStr(r.itemName),
+        };
+      }),
+      deptHeadSignature: safeStr(rPo.deptHeadSignature),
+      purchasingManagerSignature: safeStr(rPo.purchasingManagerSignature),
+      financeManagerSignature: safeStr(rPo.financeManagerSignature),
+      storekeeperSignature: safeStr(rPo.storekeeperSignature),
+    };
+  };
+  const sanitizeWc = (rawItem: unknown): WorkCommencementData => {
+    const rW = (rawItem && typeof rawItem === 'object' ? rawItem : {}) as Partial<WorkCommencementData>;
+    return {
+      organizationName: safeStr(rW.organizationName, baseWork.organizationName) || baseWork.organizationName,
+      employeeName: safeStr(rW.employeeName),
+      jobNumber: safeStr(rW.jobNumber),
+      orgUnit: safeStr(rW.orgUnit),
+      appointmentLetterNo: safeStr(rW.appointmentLetterNo),
+      department: safeStr(rW.department),
+      jobTitle: safeStr(rW.jobTitle),
+      actualStartDate: safeStr(rW.actualStartDate),
+      empSignName: safeStr(rW.empSignName),
+      empSignature: safeStr(rW.empSignature),
+      empSignDate: safeStr(rW.empSignDate),
+      directManagerSignature: safeStr(rW.directManagerSignature),
+      payrollAddedDate: safeStr(rW.payrollAddedDate),
+      hrNotes: safeStr(rW.hrNotes),
+      payrollOfficerName: safeStr(rW.payrollOfficerName),
+      payrollOfficerSignature: safeStr(rW.payrollOfficerSignature),
+      payrollOfficerDate: safeStr(rW.payrollOfficerDate),
+      hrManagerName: safeStr(rW.hrManagerName),
+      hrManagerSignature: safeStr(rW.hrManagerSignature),
+      hrManagerDate: safeStr(rW.hrManagerDate),
+    };
+  };
+  const sanitizeWp = (rawItem: unknown): WorkCompletionData => {
+    const rC = (rawItem && typeof rawItem === 'object' ? rawItem : {}) as Partial<WorkCompletionData>;
+    return {
+      applicantName: safeStr(rC.applicantName),
+      jobTitle: safeStr(rC.jobTitle),
+      department: safeStr(rC.department),
+      telExt: safeStr(rC.telExt),
+      workTypeAndDate: safeStr(rC.workTypeAndDate),
+      completionEndDate: safeStr(rC.completionEndDate),
+      issueAndRepairDesc: safeStr(rC.issueAndRepairDesc),
+      employeeSignature: safeStr(rC.employeeSignature),
+      employeeSignDate: safeStr(rC.employeeSignDate),
+      managerOpinion: safeStr(rC.managerOpinion),
+      managerName: safeStr(rC.managerName),
+      managerJobTitle: safeStr(rC.managerJobTitle),
+      directManagerSignature: safeStr(rC.directManagerSignature),
+      directManagerDate: safeStr(rC.directManagerDate),
+      adminManagerSignature: safeStr(rC.adminManagerSignature),
+      adminManagerDate: safeStr(rC.adminManagerDate),
+    };
+  };
+
+  const managerArchive: ManagerSavedRecord[] = Array.isArray(input.managerArchive)
+    ? input.managerArchive
+        .filter(
+          (item): item is ManagerSavedRecord =>
+            Boolean(item) &&
+            typeof item.id === 'string' &&
+            validFolders.has(item.folder as ManagerRecordFolder)
+        )
+        .slice(0, 500)
+        .map((item) => ({
+          id: item.id,
+          folder: item.folder,
+          title: safeStr(item.title),
+          subtitle: safeStr(item.subtitle),
+          savedAt: typeof item.savedAt === 'number' ? item.savedAt : Date.now(),
+          savedDateStr: safeStr(item.savedDateStr),
+          savedTimeStr: safeStr(item.savedTimeStr),
+          searchText: safeStr(item.searchText),
+          ...(item.folder === 'purchase' && item.purchaseOrder
+            ? { purchaseOrder: sanitizePo(item.purchaseOrder) }
+            : {}),
+          ...(item.folder === 'commencement' && item.workCommencement
+            ? { workCommencement: sanitizeWc(item.workCommencement) }
+            : {}),
+          ...(item.folder === 'completion' && item.workCompletion
+            ? { workCompletion: sanitizeWp(item.workCompletion) }
+            : {}),
+          ...(item.folder === 'deduction' && item.salaryDeduction
+            ? { salaryDeduction: sanitizeSd(item.salaryDeduction) }
+            : {}),
+          ...(item.folder === 'settlement' && item.finalSettlement
+            ? { finalSettlement: sanitizeFs(item.finalSettlement) }
+            : {}),
+          ...(item.folder === 'profile' && item.employeeProfile
+            ? { employeeProfile: sanitizeEp(item.employeeProfile) }
+            : {}),
+          ...(item.folder === 'disbursement' && item.disbursementApproval
+            ? { disbursementApproval: sanitizeDa(item.disbursementApproval) }
+            : {}),
+        }))
+    : [];
+
+  const sanitizeAccountsItem = (rawItem: unknown): AccountsSheetData => {
+    const rA = (rawItem && typeof rawItem === 'object' ? rawItem : {}) as Partial<AccountsSheetData>;
+    const rc = { ...baseAccounts.riyalCounts };
+    const rRiyal = (rA.riyalCounts && typeof rA.riyalCounts === 'object' ? rA.riyalCounts : {}) as Record<string, unknown>;
+    for (const d of ACCOUNTS_RIYAL_DENOMS) {
+      rc[d] = Math.floor(safeNum(rRiyal[String(d)], 0));
+    }
+    const dc = { ...baseAccounts.dollarCounts };
+    const rDollar = (rA.dollarCounts && typeof rA.dollarCounts === 'object' ? rA.dollarCounts : {}) as Record<string, unknown>;
+    for (const d of ACCOUNTS_DOLLAR_DENOMS) {
+      dc[d] = Math.floor(safeNum(rDollar[String(d)], 0));
+    }
+    const dr = Number(rA.dollarRate);
+    return {
+      date: typeof rA.date === 'string' && rA.date.trim() ? rA.date.trim() : baseAccounts.date,
+      riyalCounts: rc,
+      dollarCounts: dc,
+      dollarRate: Number.isFinite(dr) && dr > 0 ? dr : 3.72,
+      sebalAlmasy: safeNum(rA.sebalAlmasy, 0),
+      sebal: safeNum(rA.sebal, 0),
+      sebalPlus: safeNum(rA.sebalPlus, 0),
+      insurance: safeNum(rA.insurance, 0),
+      accounts: safeNum(rA.accounts, 0),
+      signature: safeStr(rA.signature),
+    };
+  };
+
+  const sanitizeLeaveItem = (rawItem: unknown): LeaveRequestData => {
+    const rL = (rawItem && typeof rawItem === 'object' ? rawItem : {}) as Partial<LeaveRequestData>;
+    return {
+      requestDate: safeStr(rL.requestDate, baseLeave.requestDate) || baseLeave.requestDate,
+      applicantName: safeStr(rL.applicantName),
+      jobTitle: safeStr(rL.jobTitle),
+      department: safeStr(rL.department),
+      telExt: safeStr(rL.telExt),
+      startDate: safeStr(rL.startDate),
+      endDate: safeStr(rL.endDate),
+      vacationDays: safeStr(rL.vacationDays),
+      leaveType: validLeaveTypes.has(rL.leaveType as LeaveType)
+        ? (rL.leaveType as LeaveType)
+        : '',
+      otherReason: safeStr(rL.otherReason),
+      employeeSignature: safeStr(rL.employeeSignature),
+      employeeSignDate: safeStr(rL.employeeSignDate),
+      managerOpinion: safeStr(rL.managerOpinion),
+      managerName: safeStr(rL.managerName),
+      managerJobTitle: safeStr(rL.managerJobTitle),
+      directManagerSignature: safeStr(rL.directManagerSignature),
+      directManagerDate: safeStr(rL.directManagerDate),
+      adminManagerSignature: safeStr(rL.adminManagerSignature),
+      adminManagerDate: safeStr(rL.adminManagerDate),
+    };
+  };
+
+  const accountsArchive: AccountsSavedRecord[] = Array.isArray(input.accountsArchive)
+    ? input.accountsArchive
+        .filter(
+          (item): item is AccountsSavedRecord =>
+            Boolean(item) && typeof item.id === 'string' && Boolean(item.accounts)
+        )
+        .slice(0, 500)
+        .map((item) => ({
+          id: item.id,
+          title: safeStr(item.title),
+          subtitle: safeStr(item.subtitle),
+          savedAt: typeof item.savedAt === 'number' ? item.savedAt : Date.now(),
+          savedDateStr: safeStr(item.savedDateStr),
+          savedDayName: safeStr(item.savedDayName),
+          savedTimeStr: safeStr(item.savedTimeStr),
+          searchText: safeStr(item.searchText),
+          accounts: sanitizeAccountsItem(item.accounts),
+        }))
+    : [];
+
+  const leaveArchive: LeaveSavedRecord[] = Array.isArray(input.leaveArchive)
+    ? input.leaveArchive
+        .filter(
+          (item): item is LeaveSavedRecord =>
+            Boolean(item) && typeof item.id === 'string' && Boolean(item.leaveRequest)
+        )
+        .slice(0, 500)
+        .map((item) => {
+          const sanitizedLeave = sanitizeLeaveItem(item.leaveRequest);
+          return {
+            id: item.id,
+            applicantName:
+              safeStr(item.applicantName).trim() ||
+              sanitizedLeave.applicantName.trim() ||
+              'بدون اسم',
+            title: safeStr(item.title),
+            subtitle: safeStr(item.subtitle),
+            savedAt: typeof item.savedAt === 'number' ? item.savedAt : Date.now(),
+            savedDateStr: safeStr(item.savedDateStr),
+            savedDayName: safeStr(item.savedDayName),
+            savedTimeStr: safeStr(item.savedTimeStr),
+            searchText: safeStr(item.searchText),
+            leaveRequest: sanitizedLeave,
+          };
+        })
+    : [];
+
   return {
     rooms,
     companies,
     vault,
+    accounts,
+    leaveRequest,
+    purchaseOrder,
+    workCommencement,
+    workCompletion,
+    salaryDeduction,
+    finalSettlement,
+    employeeProfile,
+    disbursementApproval,
+    custodyReceipt,
+    managerArchive,
+    accountsArchive,
+    leaveArchive,
     settings: { operatorName },
   };
 }

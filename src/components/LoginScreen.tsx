@@ -12,6 +12,7 @@ import {
   User,
 } from 'lucide-react';
 import { OfflineIndicator } from './OfflineIndicator';
+import { SEBAL_LOGO_URL } from '../utils/roomHelpers';
 
 interface LoginScreenProps {
   onLogin: (
@@ -29,6 +30,7 @@ export function LoginScreen({ onLogin, onGuestLogin }: LoginScreenProps) {
   const [rememberMe, setRememberMe] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [logoError, setLogoError] = useState(false);
 
   const canSubmit = username.trim().length > 0 && password.length > 0 && !isSubmitting;
 
@@ -73,44 +75,50 @@ export function LoginScreen({ onLogin, onGuestLogin }: LoginScreenProps) {
           </div>
 
           {/* SEBAL Logo Emblem */}
-          <div className="mb-5 w-28 h-28 rounded-[26px] shadow-[0_0_45px_rgba(73,179,167,0.2)] overflow-hidden border border-white/15 bg-[#DFDFDF] flex items-center justify-center">
-            <svg
-              viewBox="0 0 200 200"
-              className="w-full h-full"
-              aria-label="شعار سبال SEBAL"
-            >
-              <rect width="200" height="200" rx="34" fill="#DFDFE0" />
-              <text
-                x="184"
-                y="42"
-                textAnchor="end"
-                fill="#353738"
-                fontFamily="system-ui, -apple-system, sans-serif"
-                fontWeight="800"
-                fontSize="26"
-                letterSpacing="0.5"
+          <div className="mb-5 w-28 h-28 rounded-[26px] shadow-[0_0_45px_rgba(73,179,167,0.2)] overflow-hidden border border-white/15 bg-white flex items-center justify-center p-2">
+            {!logoError ? (
+              <img
+                src={SEBAL_LOGO_URL}
+                alt="شعار فندق سبال بلس"
+                referrerPolicy="no-referrer"
+                onError={() => setLogoError(true)}
+                className="w-full h-full object-contain"
+              />
+            ) : (
+              <svg
+                viewBox="0 0 200 200"
+                className="w-full h-full"
+                aria-label="شعار سبال SEBAL"
               >
-                SEBAL
-              </text>
-              {/* Stylized Arabic calligraphy strokes for سبال */}
-              <g fill="#353738">
-                {/* Vertical Alif / Lam strokes */}
-                <path d="M40 34 C46 58, 52 94, 48 128 C46 144, 58 158, 76 154 C94 150, 102 132, 98 104 C94 74, 86 44, 80 18 C73 20, 68 24, 70 30 C77 60, 84 90, 86 112 C88 128, 82 140, 72 141 C63 142, 60 133, 62 119 C64 90, 56 54, 48 28 Z" />
-                <path d="M98 30 C104 64, 110 100, 104 128 C100 146, 86 160, 66 164 C52 167, 36 160, 28 148 C35 144, 42 144, 49 149 C58 155, 72 154, 82 145 C92 136, 95 120, 91 96 C87 72, 82 50, 78 34 Z" />
-                {/* Ba & Seen teeth */}
-                <path d="M108 80 C118 96, 120 120, 104 142 C96 138, 95 130, 100 122 C108 110, 107 96, 101 85 Z" />
-                <path d="M126 74 C138 92, 139 118, 121 140 C114 136, 113 128, 118 120 C126 107, 125 92, 119 79 Z" />
-                <path d="M144 68 C156 88, 157 116, 138 139 C131 135, 130 127, 136 118 C144 105, 143 88, 137 74 Z" />
-                <path d="M162 62 C175 84, 175 114, 155 138 C148 134, 147 125, 153 116 C162 103, 161 84, 155 68 Z" />
-                {/* Dot under Ba */}
-                <circle cx="94" cy="176" r="10.5" />
-              </g>
-            </svg>
+                <rect width="200" height="200" rx="34" fill="#DFDFE0" />
+                <text
+                  x="184"
+                  y="42"
+                  textAnchor="end"
+                  fill="#353738"
+                  fontFamily="system-ui, -apple-system, sans-serif"
+                  fontWeight="800"
+                  fontSize="26"
+                  letterSpacing="0.5"
+                >
+                  SEBAL
+                </text>
+                <g fill="#353738">
+                  <path d="M40 34 C46 58, 52 94, 48 128 C46 144, 58 158, 76 154 C94 150, 102 132, 98 104 C94 74, 86 44, 80 18 C73 20, 68 24, 70 30 C77 60, 84 90, 86 112 C88 128, 82 140, 72 141 C63 142, 60 133, 62 119 C64 90, 56 54, 48 28 Z" />
+                  <path d="M98 30 C104 64, 110 100, 104 128 C100 146, 86 160, 66 164 C52 167, 36 160, 28 148 C35 144, 42 144, 49 149 C58 155, 72 154, 82 145 C92 136, 95 120, 91 96 C87 72, 82 50, 78 34 Z" />
+                  <path d="M108 80 C118 96, 120 120, 104 142 C96 138, 95 130, 100 122 C108 110, 107 96, 101 85 Z" />
+                  <path d="M126 74 C138 92, 139 118, 121 140 C114 136, 113 128, 118 120 C126 107, 125 92, 119 79 Z" />
+                  <path d="M144 68 C156 88, 157 116, 138 139 C131 135, 130 127, 136 118 C144 105, 143 88, 137 74 Z" />
+                  <path d="M162 62 C175 84, 175 114, 155 138 C148 134, 147 125, 153 116 C162 103, 161 84, 155 68 Z" />
+                  <circle cx="94" cy="176" r="10.5" />
+                </g>
+              </svg>
+            )}
           </div>
 
           {/* App Title */}
           <h1 className="text-3xl font-bold text-[#49B3A7] tracking-tight text-center">
-            سبال بلس
+            فندق سبال بلس
           </h1>
           <p className="text-sm text-slate-300 mt-1.5 mb-8 text-center">
             إدارة وتوزيع الغرف

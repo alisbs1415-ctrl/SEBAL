@@ -17,6 +17,7 @@ import {
   ROOM_TYPES,
   ROOM_TYPE_LABELS,
   groupRoomsByType,
+  isRoomUnavailable,
   normalizeDigits,
   sortRooms,
 } from '../utils/roomHelpers';
@@ -29,6 +30,7 @@ interface DistributionTabProps {
   onRenameCompany: (id: string, name: string) => void;
   onDeleteCompany: (id: string) => void;
   onMoveRooms: (roomIds: string[], targetStatus: RoomStatus, companyId?: string) => void;
+  onSetRoomsUnavailable: (roomIds: string[], unavailable: boolean) => void;
   onDeleteRoom: (roomId: string) => void;
   onOpenRoomModal: (room: RoomItem) => void;
   onNotify: (text: string, tone?: 'teal' | 'sky' | 'red' | 'amber') => void;
@@ -41,6 +43,7 @@ export function DistributionTab({
   onRenameCompany,
   onDeleteCompany,
   onMoveRooms,
+  onSetRoomsUnavailable,
   onDeleteRoom,
   onOpenRoomModal,
   onNotify,
@@ -82,7 +85,7 @@ export function DistributionTab({
   );
 
   const departedRooms = useMemo(
-    () => sortRooms(rooms.filter((r) => r.status === 'departed'), 'asc'),
+    () => sortRooms(rooms.filter((r) => isRoomUnavailable(r)), 'asc'),
     [rooms]
   );
 
@@ -178,9 +181,9 @@ export function DistributionTab({
       availableRooms.some((r) => r.id === id)
     );
     if (ids.length === 0) return;
-    onMoveRooms(ids, 'departed');
+    onSetRoomsUnavailable(ids, true);
     setSelectedAvailableIds(new Set());
-    onNotify(`تم نقل ${ids.length} غرفة إلى المغادرة`, 'red');
+    onNotify(`تم تحديد ${ids.length} غرفة كغير متاح للمعرفة مع بقائها في المتاح`, 'red');
   };
 
   const handleAutoDistributeByCount = () => {
@@ -229,7 +232,7 @@ export function DistributionTab({
           </div>
         </div>
         <div className="bg-[#121C1B] border border-white/10 rounded-2xl p-4">
-          <div className="text-xs text-slate-400">الغرف المغادرة</div>
+          <div className="text-xs text-slate-400">الغرف غير المتاحة</div>
           <div className="font-mono-num text-2xl font-bold text-rose-400 mt-1">
             {departedRooms.length}
           </div>
@@ -390,11 +393,20 @@ export function DistributionTab({
                     className={`min-h-[48px] px-2.5 py-2 rounded-xl border text-right flex flex-col justify-between transition-colors ${
                       checked
                         ? 'bg-sky-500/20 border-sky-400 text-white'
-                        : 'bg-[#0B1211] border-white/10 text-slate-200 hover:border-white/25'
+                        : room.hasKey
+                          ? 'bg-rose-500/10 border-rose-500/35 text-rose-100 hover:border-rose-400/60'
+                          : 'bg-[#0B1211] border-white/10 text-slate-200 hover:border-white/25'
                     }`}
                   >
                     <div className="flex items-center justify-between w-full">
-                      <span className="font-mono-num text-sm font-bold">{room.number}</span>
+                      <span className="font-mono-num text-sm font-bold flex items-center gap-1">
+                        {room.hasKey && (
+                          <span className="text-[11px] leading-none" title="غير متاح (للمعرفة)">
+                            🔑
+                          </span>
+                        )}
+                        <span>{room.number}</span>
+                      </span>
                       <span
                         className={`w-3.5 h-3.5 rounded border flex items-center justify-center ${
                           checked ? 'bg-sky-400 border-sky-400' : 'border-slate-500'
@@ -432,7 +444,7 @@ export function DistributionTab({
               className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 disabled:opacity-40 disabled:pointer-events-none text-rose-300 text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap"
             >
               <LogOut className="w-4 h-4" />
-              <span>للمغادرة</span>
+              <span>غير متاح</span>
             </button>
           </div>
 
@@ -593,24 +605,24 @@ export function DistributionTab({
             )}
           </div>
 
-          {/* Departed Rooms Management */}
+          {/* Unavailable Rooms Management */}
           <div className="bg-[#121C1B] border border-white/10 rounded-2xl p-5 space-y-3">
             <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/10">
               <div className="flex items-center gap-2">
                 <LogOut className="w-4 h-4 text-rose-400" />
                 <h3 className="text-sm font-bold text-rose-300">
-                  الغرف المغادرة <span className="font-mono-num">({departedRooms.length})</span>
+                  الغرف غير المتاحة <span className="font-mono-num">({departedRooms.length})</span>
                 </h3>
               </div>
               {departedRooms.length > 0 && (
                 <button
                   type="button"
                   onClick={() => {
-                    onMoveRooms(
+                    onSetRoomsUnavailable(
                       departedRooms.map((r) => r.id),
-                      'available'
+                      false
                     );
-                    onNotify('تمت إعادة جميع الغرف المغادرة إلى المتاح.', 'teal');
+                    onNotify('تمت إزالة حالة غير متاح عن جميع الغرف.', 'teal');
                   }}
                   className="min-h-[36px] px-3 rounded-lg bg-teal-500/10 border border-teal-500/30 text-teal-300 text-xs font-semibold flex items-center gap-1.5 hover:bg-teal-500/20"
                 >
@@ -622,15 +634,25 @@ export function DistributionTab({
 
             {departedRooms.length === 0 ? (
               <div className="py-5 text-center text-xs text-slate-500">
-                لا توجد غرف في قائمة المغادرة حالياً.
+                لا توجد غرف غير متاحة حالياً.
               </div>
             ) : (
               <div className="flex flex-wrap gap-2">
-                {departedRooms.map((room) => (
+                {departedRooms.map((room) => {
+                  const compName =
+                    room.status === 'distributed' && room.companyId
+                      ? companies.find((c) => c.id === room.companyId)?.name
+                      : undefined;
+                  return (
                   <div
                     key={room.id}
                     className="inline-flex items-center gap-1 bg-[#0B1211] border border-rose-500/25 rounded-xl px-2.5 py-1.5"
                   >
+                    {room.hasKey && (
+                      <span className="text-xs leading-none" title="غير متاح (مفتاح)">
+                        🔑
+                      </span>
+                    )}
                     <button
                       type="button"
                       onClick={() => onOpenRoomModal(room)}
@@ -642,15 +664,20 @@ export function DistributionTab({
                     <span className="text-[11px] text-slate-400">
                       {ROOM_TYPE_LABELS[room.type]}
                     </span>
+                    {compName && (
+                      <span className="text-[10px] text-sky-300 px-1">
+                        ({compName})
+                      </span>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
-                        onMoveRooms([room.id], 'available');
-                        onNotify(`أعيدت الغرفة ${room.number} للمتاح`, 'teal');
+                        onSetRoomsUnavailable([room.id], false);
+                        onNotify(`تمت إزالة حالة غير متاح عن الغرفة ${room.number}`, 'teal');
                       }}
                       className="p-1 text-teal-400 hover:text-teal-300"
-                      title="إرجاع للمتاح"
-                      aria-label={`إرجاع الغرفة ${room.number} للمتاح`}
+                      title="إزالة غير متاح"
+                      aria-label={`إزالة غير متاح عن الغرفة ${room.number}`}
                     >
                       <Undo2 className="w-3.5 h-3.5" />
                     </button>
@@ -667,7 +694,8 @@ export function DistributionTab({
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

@@ -78,7 +78,7 @@ export function RoomActionModal({
         nextStatus === 'available'
           ? 'الغرف المتاحة'
           : nextStatus === 'departed'
-            ? 'الغرف المغادرة'
+            ? 'الغرف غير المتاحة'
             : companies.find((c) => c.id === nextCompanyId)?.name || 'الشركة';
       onNotify(`تم نقل الغرفة ${room.number} إلى ${label}`, nextStatus === 'departed' ? 'red' : 'sky');
       onClose();
@@ -105,7 +105,7 @@ export function RoomActionModal({
               إدارة الغرفة <span className="font-mono-num text-white">{room.number}</span>
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              تعديل النوع أو نقل الغرفة بين المتاح والشركات والمغادرة
+              تعديل النوع أو نقل الغرفة بين المتاح والشركات وغير المتاح
             </p>
           </div>
           <button
@@ -195,7 +195,7 @@ export function RoomActionModal({
                     : 'bg-[#0B1211] border-white/10 text-slate-400 hover:text-slate-200'
                 }`}
               >
-                المغادرة
+                غير متاح
               </button>
             </div>
 
@@ -241,7 +241,7 @@ export function RoomActionModal({
                   className="min-h-[40px] px-3 py-2 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-semibold flex items-center gap-1.5 hover:bg-rose-500/20 transition-colors"
                 >
                   <LogOut className="w-3.5 h-3.5" />
-                  <span>تحويل للمغادرة</span>
+                  <span>تحويل لغير متاح</span>
                 </button>
               )}
               {companies
