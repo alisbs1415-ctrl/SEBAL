@@ -712,6 +712,14 @@ export function RoomsTab({
         }
       }
 
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (res.status === 404 || res.status === 405 || !contentType.includes('application/json')) {
+        setCameraError(
+          'خدمة قراءة الصور بالذكاء الاصطناعي غير متاحة على الاستضافة الثابتة بدون خادم — تأكد من ربط المستودع مع إعداد GEMINI_API_KEY في Cloudflare Pages أو استخدم رابط AI Studio.'
+        );
+        return;
+      }
+
       if (!res.ok) {
         if (res.status === 413) {
           setCameraError('حجم الصورة كبير جداً، يرجى اختيار صورة أصغر.');

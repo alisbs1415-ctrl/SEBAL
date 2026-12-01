@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { VAULT_SAVE_STAFF_NAMES } from '../utils/roomHelpers';
+import {
+  fetchVaultStaffNamesRemoteClient,
+  isMissingApiBackendResponse,
+  verifyAppLoginRemoteClient,
+  verifyManagerPinRemoteClient,
+  verifyTemplatesPinRemoteClient,
+  verifyVaultStaffPasswordRemoteClient,
+} from '../utils/remoteAuthClient';
 
 export type AuthStatus = 'unauthenticated' | 'authenticated' | 'guest';
 
@@ -69,6 +77,7 @@ export function useAuth() {
   const [sessionToken, setSessionToken] = useState<string | null>(null);
   const [needsServerReauth, setNeedsServerReauth] = useState(false);
   const [vaultStaffNames, setVaultStaffNames] = useState<string[]>([...VAULT_SAVE_STAFF_NAMES]);
+  const isStaticHostRef = useRef(false);
 
   const persistSession = useCallback(
     (status: 'authenticated' | 'guest', username: string, remember: boolean) => {
@@ -94,7 +103,19 @@ export function useAuth() {
   );
 
   const fetchVaultStaffNames = useCallback(async (): Promise<string[]> => {
+    const loadFromRemoteClient = async (): Promise<string[]> => {
+      const remoteNames = await fetchVaultStaffNamesRemoteClient();
+      if (remoteNames && remoteNames.length > 0) {
+        setVaultStaffNames(remoteNames);
+        return remoteNames;
+      }
+      return vaultStaffNames;
+    };
+
     try {
+      if (isStaticHostRef.current) {
+        return await loadFromRemoteClient();
+      }
       const headers: Record<string, string> = {};
       if (sessionToken) {
         headers.Authorization = `Bearer ${sessionToken}`;
@@ -103,6 +124,10 @@ export function useAuth() {
         credentials: 'same-origin',
         headers,
       });
+      if (isMissingApiBackendResponse(res)) {
+        isStaticHostRef.current = true;
+        return await loadFromRemoteClient();
+      }
       if (!res.ok) return vaultStaffNames;
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
@@ -129,6 +154,10 @@ export function useAuth() {
       setNeedsServerReauth(false);
       return;
     }
+    if (isStaticHostRef.current) {
+      setNeedsServerReauth(false);
+      return;
+    }
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       return;
     }
@@ -142,6 +171,11 @@ export function useAuth() {
             credentials: 'same-origin',
             headers: { 'X-Requested-With': 'XMLHttpRequest' },
           });
+          if (isMissingApiBackendResponse(res)) {
+            isStaticHostRef.current = true;
+            if (!cancelled) setNeedsServerReauth(false);
+            return;
+          }
           if (!cancelled && res.ok) {
             const data = (await res.json().catch(() => ({}))) as { sessionToken?: string };
             if (data.sessionToken) {
@@ -160,12 +194,23 @@ export function useAuth() {
           credentials: 'same-origin',
           headers,
         });
-        if (!res.ok || cancelled) return;
+        if (cancelled) return;
+        if (isMissingApiBackendResponse(res)) {
+          isStaticHostRef.current = true;
+          setNeedsServerReauth(false);
+          return;
+        }
+        if (!res.ok) return;
         const data = (await res.json().catch(() => ({}))) as {
           authenticated?: boolean;
           role?: string;
+          persistentWorkspace?: boolean;
         };
         if (!cancelled) {
+          if (data.persistentWorkspace === false) {
+            setNeedsServerReauth(false);
+            return;
+          }
           setNeedsServerReauth(!data.authenticated || data.role !== 'admin');
         }
       } catch {
@@ -199,7 +244,33 @@ export function useAuth() {
         };
       }
 
+      const completeStaticLogin = async (): Promise<{ ok: boolean; error?: string }> => {
+        const result = await verifyAppLoginRemoteClient(username, password);
+        if (!result.ok) {
+          return {
+            ok: false,
+            error:
+              result.error ||
+              'اسم المستخدم أو كلمة المرور غير صحيحة — تم رفض الدخول.',
+          };
+        }
+        const verifiedName = result.username || username;
+        setSessionToken(null);
+        setNeedsServerReauth(false);
+        persistSession('authenticated', verifiedName, rememberMe);
+        setAuth({
+          status: 'authenticated',
+          username: verifiedName,
+          remembered: rememberMe,
+        });
+        return { ok: true };
+      };
+
       try {
+        if (isStaticHostRef.current) {
+          return await completeStaticLogin();
+        }
+
         const res = await fetch('/api/auth/login', {
           method: 'POST',
           credentials: 'same-origin',
@@ -209,6 +280,11 @@ export function useAuth() {
           },
           body: JSON.stringify({ username, password, rememberMe }),
         });
+
+        if (isMissingApiBackendResponse(res)) {
+          isStaticHostRef.current = true;
+          return await completeStaticLogin();
+        }
 
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
@@ -249,6 +325,9 @@ export function useAuth() {
   const verifyManagerPin = useCallback(
     async (pin: string): Promise<{ ok: boolean; error?: string }> => {
       try {
+        if (isStaticHostRef.current) {
+          return await verifyManagerPinRemoteClient(pin);
+        }
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
@@ -262,6 +341,10 @@ export function useAuth() {
           headers,
           body: JSON.stringify({ pin }),
         });
+        if (isMissingApiBackendResponse(res)) {
+          isStaticHostRef.current = true;
+          return await verifyManagerPinRemoteClient(pin);
+        }
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
           error?: string;
@@ -289,6 +372,9 @@ export function useAuth() {
   const verifyTemplatesPin = useCallback(
     async (pin: string): Promise<{ ok: boolean; error?: string }> => {
       try {
+        if (isStaticHostRef.current) {
+          return await verifyTemplatesPinRemoteClient(pin);
+        }
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
@@ -302,6 +388,10 @@ export function useAuth() {
           headers,
           body: JSON.stringify({ pin }),
         });
+        if (isMissingApiBackendResponse(res)) {
+          isStaticHostRef.current = true;
+          return await verifyTemplatesPinRemoteClient(pin);
+        }
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
           error?: string;
@@ -334,6 +424,9 @@ export function useAuth() {
       password: string
     ): Promise<{ ok: boolean; staffName?: string; error?: string }> => {
       try {
+        if (isStaticHostRef.current) {
+          return await verifyVaultStaffPasswordRemoteClient(staffName, password);
+        }
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
@@ -347,6 +440,10 @@ export function useAuth() {
           headers,
           body: JSON.stringify({ staffName, password }),
         });
+        if (isMissingApiBackendResponse(res)) {
+          isStaticHostRef.current = true;
+          return await verifyVaultStaffPasswordRemoteClient(staffName, password);
+        }
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
           staffName?: string;
@@ -381,6 +478,7 @@ export function useAuth() {
       username: 'ضيف',
       remembered: false,
     });
+    if (isStaticHostRef.current) return;
     try {
       const res = await fetch('/api/auth/guest', {
         method: 'POST',
@@ -389,6 +487,10 @@ export function useAuth() {
           'X-Requested-With': 'XMLHttpRequest',
         },
       });
+      if (isMissingApiBackendResponse(res)) {
+        isStaticHostRef.current = true;
+        return;
+      }
       if (res.ok) {
         const data = (await res.json().catch(() => ({}))) as { sessionToken?: string };
         if (data.sessionToken) {
@@ -414,6 +516,7 @@ export function useAuth() {
       username: '',
       remembered: false,
     });
+    if (isStaticHostRef.current) return;
     try {
       await fetch('/api/auth/logout', {
         method: 'POST',

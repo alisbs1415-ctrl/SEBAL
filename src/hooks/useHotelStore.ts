@@ -76,6 +76,7 @@ import {
   normalizeDigits,
   sanitizeSafeTemplateImageUrl,
 } from '../utils/roomHelpers';
+import { isMissingApiBackendResponse } from '../utils/remoteAuthClient';
 
 const STORAGE_KEY = 'hotel_ops_state_v1';
 const HISTORY_KEY = 'hotel_ops_history_v1';
@@ -1926,10 +1927,11 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
   const isRemoteApplyRef = useRef(false);
   const wsRef = useRef<WebSocket | null>(null);
   const syncTimerRef = useRef<number | null>(null);
+  const serverSyncSupportedRef = useRef(true);
 
   const pushWorkspaceToServer = useCallback(
     async (nextState: AppState, nextHistory: UndoEntry[]) => {
-      if (!isAuthenticated || isGuest) return;
+      if (!isAuthenticated || isGuest || !serverSyncSupportedRef.current) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         markDirtySync(true);
         return;
@@ -1971,12 +1973,21 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
             senderId: clientIdRef.current,
           }),
         });
+        if (isMissingApiBackendResponse(res)) {
+          serverSyncSupportedRef.current = false;
+          markDirtySync(false);
+          return;
+        }
         if (res.status === 401) {
           onServerAuthRequired?.();
           markDirtySync(true);
           return;
         }
         if (res.ok) {
+          const data = (await res.json().catch(() => ({}))) as { persistent?: boolean };
+          if (data.persistent === false) {
+            serverSyncSupportedRef.current = false;
+          }
           markDirtySync(false);
         } else {
           markDirtySync(true);
@@ -2016,7 +2027,12 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
   useEffect(() => {
     const flushNow = () => {
       persistStoreToStorage(storeRef.current.current, storeRef.current.history);
-      if (isAuthenticated && !isGuest && hasDirtySync()) {
+      if (
+        isAuthenticated &&
+        !isGuest &&
+        serverSyncSupportedRef.current &&
+        hasDirtySync()
+      ) {
         try {
           const headers: Record<string, string> = {
             'Content-Type': 'application/json',
@@ -2182,7 +2198,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       }
     };
 
-    const fetchInitialHttp = async () => {
+    const fetchInitialHttp = async (): Promise<boolean> => {
       try {
         const headers: Record<string, string> = {};
         if (sessionToken) {
@@ -2192,22 +2208,39 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
           credentials: 'same-origin',
           headers,
         });
+        if (isMissingApiBackendResponse(res)) {
+          serverSyncSupportedRef.current = false;
+          markDirtySync(false);
+          return false;
+        }
         if (res.status === 401) {
           onServerAuthRequired?.();
-          return;
+          return false;
         }
-        if (!res.ok || disposed) return;
-        const data = (await res.json()) as { state?: AppState; history?: UndoEntry[] };
+        if (!res.ok || disposed) return false;
+        const data = (await res.json()) as {
+          persistent?: boolean;
+          state?: AppState | null;
+          history?: UndoEntry[];
+        };
+        if (data.persistent === false) {
+          serverSyncSupportedRef.current = false;
+          markDirtySync(false);
+          return false;
+        }
+        serverSyncSupportedRef.current = true;
         if (data.state && !disposed) {
           applyIncomingSnapshot(data.state, data.history || [], true);
         }
+        return true;
       } catch {
         // offline
+        return false;
       }
     };
 
     const connectWs = () => {
-      if (disposed) return;
+      if (disposed || !serverSyncSupportedRef.current) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         return;
       }
@@ -2257,7 +2290,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
         if (wsRef.current === ws) {
           wsRef.current = null;
         }
-        if (disposed) return;
+        if (disposed || !serverSyncSupportedRef.current) return;
         if (ev.code === 4001) {
           onServerAuthRequired?.();
           return;
@@ -2272,14 +2305,25 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       };
     };
 
-    void fetchInitialHttp();
-    connectWs();
-
-    const handleOnline = () => {
-      void fetchInitialHttp();
-      if (!wsRef.current || wsRef.current.readyState === WebSocket.CLOSED) {
+    const initSync = async () => {
+      const canUseServerSync = await fetchInitialHttp();
+      if (!disposed && canUseServerSync) {
         connectWs();
       }
+    };
+    void initSync();
+
+    const handleOnline = () => {
+      void (async () => {
+        const canUseServerSync = await fetchInitialHttp();
+        if (
+          !disposed &&
+          canUseServerSync &&
+          (!wsRef.current || wsRef.current.readyState === WebSocket.CLOSED)
+        ) {
+          connectWs();
+        }
+      })();
     };
     window.addEventListener('online', handleOnline);
 
