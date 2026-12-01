@@ -4678,23 +4678,33 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
     [isAuthenticated, isGuest, pushWorkspaceToServer]
   );
 
-  const clearTemplateHistory = useCallback(() => {
-    const nextCurrent: AppState = {
-      ...storeRef.current.current,
-      templateHistory: [],
-    };
-    const nextStore = {
-      ...storeRef.current,
-      current: nextCurrent,
-    };
-    storeRef.current = nextStore;
-    persistStoreToStorage(nextCurrent, nextStore.history);
-    setStore(nextStore);
-    if (isAuthenticated && !isGuest) {
-      markDirtySync(true);
-      void pushWorkspaceToServer(nextCurrent, nextStore.history);
-    }
-  }, [isAuthenticated, isGuest, pushWorkspaceToServer]);
+  const clearTemplateHistory = useCallback(
+    (scope: 'all' | 'general' | 'manager' = 'all') => {
+      const currentHistory = storeRef.current.current.templateHistory || [];
+      const remainingHistory =
+        scope === 'manager'
+          ? currentHistory.filter((entry) => !entry.templateKey.startsWith('manager:'))
+          : scope === 'general'
+            ? currentHistory.filter((entry) => entry.templateKey.startsWith('manager:'))
+            : [];
+      const nextCurrent: AppState = {
+        ...storeRef.current.current,
+        templateHistory: remainingHistory,
+      };
+      const nextStore = {
+        ...storeRef.current,
+        current: nextCurrent,
+      };
+      storeRef.current = nextStore;
+      persistStoreToStorage(nextCurrent, nextStore.history);
+      setStore(nextStore);
+      if (isAuthenticated && !isGuest) {
+        markDirtySync(true);
+        void pushWorkspaceToServer(nextCurrent, nextStore.history);
+      }
+    },
+    [isAuthenticated, isGuest, pushWorkspaceToServer]
+  );
 
   const addCertificatePermit = useCallback(
     (title: string): CertificatePermitItem | null => {

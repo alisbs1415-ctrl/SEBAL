@@ -79,6 +79,7 @@ export default function App() {
     vaultStaffNames,
     fetchVaultStaffNames,
     verifyManagerPin,
+    verifyTemplatesPin,
     verifyVaultPassword,
     markServerAuthRequired,
     login,
@@ -176,10 +177,15 @@ export default function App() {
   const [activeFinanceTab, setActiveFinanceTab] = useState<FinanceTab>('accounts');
   const [isManagerUnlocked, setIsManagerUnlocked] = useState(false);
   const [pinModalPurpose, setPinModalPurpose] = useState<
-    'manager_tab' | 'settings_deleted_archive' | 'settings_templates' | null
+    | 'manager_tab'
+    | 'settings_deleted_archive'
+    | 'settings_templates'
+    | 'settings_manager_templates'
+    | null
   >(null);
   const [settingsDeletedArchiveOpen, setSettingsDeletedArchiveOpen] = useState(false);
   const [settingsTemplatesOpen, setSettingsTemplatesOpen] = useState(false);
+  const [settingsManagerTemplatesOpen, setSettingsManagerTemplatesOpen] = useState(false);
   const [managerSubTab, setManagerSubTab] = useState<ManagerSubTab>('purchase');
   const [croquisMode, setCroquisMode] = useState<CroquisMode>('hajj');
   const [theme, setTheme] = useState<AppTheme>(() => loadSavedTheme());
@@ -194,6 +200,7 @@ export default function App() {
       setPinModalPurpose(null);
       setSettingsDeletedArchiveOpen(false);
       setSettingsTemplatesOpen(false);
+      setSettingsManagerTemplatesOpen(false);
       setActiveFinanceTab((prev) => (prev === 'manager' ? 'accounts' : prev));
     }
   }, [isAuthenticated]);
@@ -903,6 +910,13 @@ export default function App() {
               }
               setPinModalPurpose('settings_templates');
             }}
+            onRequestOpenManagerTemplatesEditor={() => {
+              if (isGuest) {
+                notifyGuestBlocked();
+                return;
+              }
+              setPinModalPurpose('settings_manager_templates');
+            }}
             onImportBackup={(raw) => {
               if (isGuest) {
                 notifyGuestBlocked();
@@ -966,16 +980,22 @@ export default function App() {
             ? 'أرشيف جميع المحذوفات'
             : pinModalPurpose === 'settings_templates'
               ? 'تعديلات على النماذج والتصاريح'
-              : 'خاص المدير'
+              : pinModalPurpose === 'settings_manager_templates'
+                ? 'تعديل خاص المدير'
+                : 'خاص المدير'
         }
         subtitle={
           pinModalPurpose === 'settings_deleted_archive'
             ? 'أدخل نفس كلمة سر خاص المدير للدخول إلى أرشيف المحذوفات'
             : pinModalPurpose === 'settings_templates'
-              ? 'أدخل نفس كلمة سر خاص المدير للدخول إلى تعديلات النماذج والتصاريح'
-              : 'أدخل كلمة السر للدخول إلى طلب الشراء وإقرار مباشرة العمل'
+              ? 'أدخل كود الدخول إلى التطبيق للدخول إلى تعديلات النماذج والتصاريح'
+              : pinModalPurpose === 'settings_manager_templates'
+                ? 'أدخل نفس كلمة سر خاص المدير للدخول إلى تعديل خاص المدير'
+                : 'أدخل كلمة السر للدخول إلى طلب الشراء وإقرار مباشرة العمل'
         }
-        onVerifyPin={verifyManagerPin}
+        onVerifyPin={
+          pinModalPurpose === 'settings_templates' ? verifyTemplatesPin : verifyManagerPin
+        }
         onSuccess={() => {
           const purpose = pinModalPurpose;
           setPinModalPurpose(null);
@@ -985,6 +1005,9 @@ export default function App() {
           } else if (purpose === 'settings_templates') {
             setSettingsTemplatesOpen(true);
             notify('تم فتح قسم تعديلات على النماذج والتصاريح بنجاح.', 'teal');
+          } else if (purpose === 'settings_manager_templates') {
+            setSettingsManagerTemplatesOpen(true);
+            notify('تم فتح قسم تعديل خاص المدير بنجاح.', 'teal');
           } else {
             setIsManagerUnlocked(true);
             setActiveFinanceTab('manager');
@@ -1030,6 +1053,7 @@ export default function App() {
 
       <SettingsTemplatesModal
         isOpen={settingsTemplatesOpen && !isGuest}
+        mode="general"
         certificates={state.certificates || []}
         templateImages={state.templateImages || {}}
         templateHistory={state.templateHistory || []}
@@ -1061,7 +1085,67 @@ export default function App() {
             notifyGuestBlocked();
             return;
           }
-          clearTemplateHistory();
+          clearTemplateHistory('general');
+        }}
+        onAddCertificate={(title) => {
+          if (isGuest) {
+            notifyGuestBlocked();
+            return null;
+          }
+          return addCertificatePermit(title);
+        }}
+        onRenameCertificate={(id, title) => {
+          if (isGuest) {
+            notifyGuestBlocked();
+            return;
+          }
+          renameCertificatePermit(id, title);
+        }}
+        onDeleteCertificate={(id) => {
+          if (isGuest) {
+            notifyGuestBlocked();
+            return;
+          }
+          deleteCertificatePermit(id);
+        }}
+        onNotify={notify}
+      />
+
+      <SettingsTemplatesModal
+        isOpen={settingsManagerTemplatesOpen && !isGuest}
+        mode="manager"
+        certificates={state.certificates || []}
+        templateImages={state.templateImages || {}}
+        templateHistory={state.templateHistory || []}
+        isGuest={isGuest}
+        onClose={() => setSettingsManagerTemplatesOpen(false)}
+        onSetTemplateImage={(key, label, url) => {
+          if (isGuest) {
+            notifyGuestBlocked();
+            return;
+          }
+          setTemplateImage(key, label, url);
+        }}
+        onApplyHistoryEntry={(entryId, mode) => {
+          if (isGuest) {
+            notifyGuestBlocked();
+            return null;
+          }
+          return applyTemplateHistoryEntry(entryId, mode);
+        }}
+        onDeleteHistoryEntry={(entryId) => {
+          if (isGuest) {
+            notifyGuestBlocked();
+            return;
+          }
+          deleteTemplateHistoryEntry(entryId);
+        }}
+        onClearHistory={() => {
+          if (isGuest) {
+            notifyGuestBlocked();
+            return;
+          }
+          clearTemplateHistory('manager');
         }}
         onAddCertificate={(title) => {
           if (isGuest) {

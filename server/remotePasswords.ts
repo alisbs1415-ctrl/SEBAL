@@ -6,6 +6,8 @@ const REMOTE_PASSWORDS_URL =
 const AUTH_SALT = 'sebal_auth_v1_salt';
 const DEFAULT_SCRYPT_HEX =
   '6150b713739cacb1c17e9239f616e2e228cd71a6a54992c71556eee186076eac';
+const DEFAULT_TEMPLATES_SCRYPT_HEX =
+  '275a9aa55623ae13f3ae7f74678c7768ea2b8c88af2dfedf89f226ef30cc2020';
 const CACHE_TTL_MS = 3000;
 const FETCH_TIMEOUT_MS = 4500;
 
@@ -58,6 +60,13 @@ function verifyScryptDefault(username: string, password: string): boolean {
     .scryptSync(`${username}:${password}`, AUTH_SALT, 32)
     .toString('hex');
   return safeStringEqual(derivedHex, DEFAULT_SCRYPT_HEX);
+}
+
+function verifyScryptTemplatesDefault(pin: string): boolean {
+  const derivedHex = crypto
+    .scryptSync(`templates:${pin}`, AUTH_SALT, 32)
+    .toString('hex');
+  return safeStringEqual(derivedHex, DEFAULT_TEMPLATES_SCRYPT_HEX);
 }
 
 function parseRemotePasswordsJson(raw: unknown): RemoteAuthConfig | null {
@@ -332,6 +341,18 @@ export async function verifyVaultStaffPassword(
 export async function verifyTemplatesPinRemote(
   pin: string
 ): Promise<{ ok: boolean; unavailable?: boolean }> {
-  return verifyManagerPinRemote(pin);
+  const cleanPin = normalizeDigits(pin).trim();
+  if (!cleanPin) return { ok: false };
+
+  const config = await getRemoteAuthConfig(true);
+  if (config.source === 'github' && config.appLogin.password) {
+    return { ok: safeStringEqual(cleanPin, config.appLogin.password) };
+  }
+
+  return {
+    ok:
+      verifyScryptDefault(config.appLogin.username.toUpperCase(), cleanPin) ||
+      verifyScryptTemplatesDefault(cleanPin),
+  };
 }
 

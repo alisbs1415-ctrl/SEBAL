@@ -30,6 +30,7 @@ import {
 
 interface SettingsTemplatesModalProps {
   isOpen: boolean;
+  mode?: 'general' | 'manager';
   certificates: CertificatePermitItem[];
   templateImages: Record<string, string>;
   templateHistory: TemplateChangeEntry[];
@@ -64,6 +65,7 @@ const MANAGER_OPTIONS: ReadonlyArray<{ key: ManagerSubTab; label: string }> = [
 
 export function SettingsTemplatesModal({
   isOpen,
+  mode = 'general',
   certificates,
   templateImages,
   templateHistory,
@@ -78,8 +80,9 @@ export function SettingsTemplatesModal({
   onDeleteCertificate,
   onNotify,
 }: SettingsTemplatesModalProps) {
+  const isManagerMode = mode === 'manager';
   const [activeView, setActiveView] = useState<'editor' | 'history'>('editor');
-  const [category, setCategory] = useState<EditorCategory>('manager');
+  const [category, setCategory] = useState<EditorCategory>(isManagerMode ? 'manager' : 'leave');
   const [managerSub, setManagerSub] = useState<ManagerSubTab>('purchase');
   const [croquisSub, setCroquisSub] = useState<'hajj' | 'umrah'>('hajj');
   const [certSubId, setCertSubId] = useState<string>(certificates[0]?.id || '');
@@ -96,13 +99,14 @@ export function SettingsTemplatesModal({
   useEffect(() => {
     if (!isOpen) return;
     setActiveView('editor');
+    setCategory(isManagerMode ? 'manager' : 'leave');
     setShowAddCert(false);
     setNewCertTitle('');
     setEditingCertId(null);
     if (!certSubId || !certificates.some((c) => c.id === certSubId)) {
       setCertSubId(certificates[0]?.id || '');
     }
-  }, [isOpen, certificates, certSubId]);
+  }, [isOpen, isManagerMode, certificates, certSubId]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -142,10 +146,6 @@ export function SettingsTemplatesModal({
       cert,
     };
   }, [category, managerSub, croquisSub, certificates, certSubId]);
-
-  if (!isOpen) return null;
-
-  const activeCustomUrl = activeTarget.key ? templateImages[activeTarget.key] || '' : '';
 
   const handleUploadImageFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -215,7 +215,27 @@ export function SettingsTemplatesModal({
     }
   };
 
-  const customizedCount = Object.keys(templateImages).length;
+  const scopedHistory = useMemo(
+    () =>
+      templateHistory.filter((entry) =>
+        isManagerMode
+          ? entry.templateKey.startsWith('manager:')
+          : !entry.templateKey.startsWith('manager:')
+      ),
+    [templateHistory, isManagerMode]
+  );
+
+  const customizedCount = useMemo(
+    () =>
+      Object.keys(templateImages).filter((key) =>
+        isManagerMode ? key.startsWith('manager:') : !key.startsWith('manager:')
+      ).length,
+    [templateImages, isManagerMode]
+  );
+
+  if (!isOpen) return null;
+
+  const activeCustomUrl = activeTarget.key ? templateImages[activeTarget.key] || '' : '';
 
   return (
     <div
@@ -233,15 +253,25 @@ export function SettingsTemplatesModal({
         {/* Header */}
         <div className="px-4 sm:px-6 py-4 border-b border-white/10 bg-[#141918] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-teal-500/15 border border-teal-400/30 flex items-center justify-center shrink-0">
-              <FileEdit className="w-5 h-5 text-[#4BB5A9]" />
+            <div
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
+                isManagerMode
+                  ? 'bg-amber-500/15 border-amber-400/35'
+                  : 'bg-teal-500/15 border-teal-400/30'
+              }`}
+            >
+              {isManagerMode ? (
+                <ShieldCheck className="w-5 h-5 text-amber-300" />
+              ) : (
+                <FileEdit className="w-5 h-5 text-[#4BB5A9]" />
+              )}
             </div>
             <div className="min-w-0">
               <h3
                 id="settings-templates-modal-title"
                 className="text-base sm:text-lg font-extrabold text-white truncate"
               >
-                تعديلات على النماذج والتصاريح
+                {isManagerMode ? 'تعديل خاص المدير' : 'تعديلات على النماذج والتصاريح'}
               </h3>
               <p className="text-[11px] sm:text-xs text-slate-400 truncate">
                 رفع صورة أو ملف PDF وتتغير مباشرة في الموقع والطباعة ({customizedCount} مخصص)
@@ -252,7 +282,7 @@ export function SettingsTemplatesModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="إغلاق تعديلات النماذج"
+            aria-label="إغلاق"
             className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
           >
             <X className="w-5 h-5" />
@@ -270,8 +300,12 @@ export function SettingsTemplatesModal({
                 : 'border-white/10 bg-[#0B1211] text-slate-300 hover:text-white'
             }`}
           >
-            <FileEdit className="w-4 h-4 text-[#4BB5A9]" />
-            <span>تعديل النماذج والتصاريح</span>
+            {isManagerMode ? (
+              <ShieldCheck className="w-4 h-4 text-amber-300" />
+            ) : (
+              <FileEdit className="w-4 h-4 text-[#4BB5A9]" />
+            )}
+            <span>{isManagerMode ? 'نماذج خاص المدير' : 'تعديل النماذج والتصاريح'}</span>
           </button>
 
           <button
@@ -285,9 +319,9 @@ export function SettingsTemplatesModal({
           >
             <History className="w-4 h-4 text-sky-300" />
             <span>سجل حفظ التغيير</span>
-            {templateHistory.length > 0 && (
+            {scopedHistory.length > 0 && (
               <span className="font-mono-num min-w-[20px] h-5 px-1.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold flex items-center justify-center">
-                {templateHistory.length}
+                {scopedHistory.length}
               </span>
             )}
           </button>
@@ -297,73 +331,62 @@ export function SettingsTemplatesModal({
         <div className="p-4 sm:p-5 overflow-y-auto space-y-4 flex-1">
           {activeView === 'editor' ? (
             <>
-              {/* Main Categories */}
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setCategory('manager')}
-                  className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors ${
-                    category === 'manager'
-                      ? 'border-[#4BB5A9] bg-[#4BB5A9]/20 text-white'
-                      : 'border-white/10 bg-[#0B1211] text-slate-300 hover:text-white'
-                  }`}
-                >
-                  <ShieldCheck className="w-4 h-4 text-[#4BB5A9]" />
-                  <span>خاص المدير</span>
-                </button>
+              {/* Main Categories (General mode only — Manager mode goes straight to Manager sub-forms) */}
+              {!isManagerMode && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCategory('leave')}
+                    className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                      category === 'leave'
+                        ? 'border-[#4BB5A9] bg-[#4BB5A9]/20 text-white'
+                        : 'border-white/10 bg-[#0B1211] text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Calendar className="w-4 h-4 text-[#4BB5A9]" />
+                    <span>طلب إجازة</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => setCategory('leave')}
-                  className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors ${
-                    category === 'leave'
-                      ? 'border-[#4BB5A9] bg-[#4BB5A9]/20 text-white'
-                      : 'border-white/10 bg-[#0B1211] text-slate-300 hover:text-white'
-                  }`}
-                >
-                  <Calendar className="w-4 h-4 text-[#4BB5A9]" />
-                  <span>طلب إجازة</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setCategory('croquis')}
+                    className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                      category === 'croquis'
+                        ? 'border-[#4BB5A9] bg-[#4BB5A9]/20 text-white'
+                        : 'border-white/10 bg-[#0B1211] text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Map className="w-4 h-4 text-[#4BB5A9]" />
+                    <span>كروكي الفندق</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => setCategory('croquis')}
-                  className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors ${
-                    category === 'croquis'
-                      ? 'border-[#4BB5A9] bg-[#4BB5A9]/20 text-white'
-                      : 'border-white/10 bg-[#0B1211] text-slate-300 hover:text-white'
-                  }`}
-                >
-                  <Map className="w-4 h-4 text-[#4BB5A9]" />
-                  <span>كروكي الفندق</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setCategory('custody')}
+                    className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                      category === 'custody'
+                        ? 'border-[#4BB5A9] bg-[#4BB5A9]/20 text-white'
+                        : 'border-white/10 bg-[#0B1211] text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <ClipboardList className="w-4 h-4 text-[#4BB5A9]" />
+                    <span>نموذج استلام عهدة</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => setCategory('custody')}
-                  className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors ${
-                    category === 'custody'
-                      ? 'border-[#4BB5A9] bg-[#4BB5A9]/20 text-white'
-                      : 'border-white/10 bg-[#0B1211] text-slate-300 hover:text-white'
-                  }`}
-                >
-                  <ClipboardList className="w-4 h-4 text-[#4BB5A9]" />
-                  <span>نموذج استلام عهدة</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setCategory('certificates')}
-                  className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors ${
-                    category === 'certificates'
-                      ? 'border-[#4BB5A9] bg-[#4BB5A9]/20 text-white'
-                      : 'border-white/10 bg-[#0B1211] text-slate-300 hover:text-white'
-                  }`}
-                >
-                  <Award className="w-4 h-4 text-[#4BB5A9]" />
-                  <span>الشهادات والتصاريح</span>
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => setCategory('certificates')}
+                    className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                      category === 'certificates'
+                        ? 'border-[#4BB5A9] bg-[#4BB5A9]/20 text-white'
+                        : 'border-white/10 bg-[#0B1211] text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Award className="w-4 h-4 text-[#4BB5A9]" />
+                    <span>الشهادات والتصاريح</span>
+                  </button>
+                </div>
+              )}
 
               {/* Sub-options Bar */}
               {category === 'manager' && (
@@ -666,14 +689,16 @@ export function SettingsTemplatesModal({
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs sm:text-sm font-extrabold text-sky-300">
-                  سجل تغييرات النماذج والتصاريح ({templateHistory.length})
+                  {isManagerMode
+                    ? `سجل تغييرات خاص المدير (${scopedHistory.length})`
+                    : `سجل تغييرات النماذج والتصاريح (${scopedHistory.length})`}
                 </span>
-                {templateHistory.length > 0 && !isGuest && (
+                {scopedHistory.length > 0 && !isGuest && (
                   <button
                     type="button"
                     onClick={() => {
                       onClearHistory();
-                      onNotify('تم تفريغ سجل تغييرات النماذج.', 'amber');
+                      onNotify('تم تفريغ سجل التغييرات المحدد.', 'amber');
                     }}
                     className="px-3 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 text-xs font-bold"
                   >
@@ -682,7 +707,7 @@ export function SettingsTemplatesModal({
                 )}
               </div>
 
-              {templateHistory.length === 0 ? (
+              {scopedHistory.length === 0 ? (
                 <div className="rounded-2xl border border-white/10 bg-[#0B1211] py-12 px-4 text-center space-y-2">
                   <History className="w-8 h-8 text-slate-500 mx-auto" />
                   <p className="text-sm font-bold text-slate-300">
@@ -695,7 +720,7 @@ export function SettingsTemplatesModal({
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {templateHistory.map((entry) => (
+                  {scopedHistory.map((entry) => (
                     <div
                       key={entry.id}
                       className="rounded-2xl border border-white/10 bg-[#0B1211] p-3.5 space-y-3"

@@ -286,7 +286,7 @@ async function startServer() {
     if (!result.ok) {
       return res.status(401).json({
         ok: false,
-        error: 'كلمة السر غير صحيحة — يجب إدخال نفس كلمة سر خاص المدير.',
+        error: 'الرقم السري غير صحيح — أدخل نفس كود الدخول إلى التطبيق.',
       });
     }
     return res.json({ ok: true });

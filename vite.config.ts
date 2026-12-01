@@ -58,11 +58,25 @@ export default defineConfig(() => {
           skipWaiting: true,
           clientsClaim: true,
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          globPatterns: ['**/*.{js,mjs,css,html,ico,png,svg,woff,woff2}'],
+          globPatterns: ['**/*.{js,mjs,css,ico,png,svg,woff,woff2}'],
           globIgnores: ['assets/aistudio/**'],
-          navigateFallback: 'index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/ws\//],
+          navigateFallback: null,
           runtimeCaching: [
+            {
+              urlPattern: ({request, url}) =>
+                request.mode === 'navigate' &&
+                !url.pathname.startsWith('/api/') &&
+                !url.pathname.startsWith('/ws/') &&
+                !url.pathname.startsWith('/__cookie_check'),
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'pages-cache',
+                networkTimeoutSeconds: 3,
+                cacheableResponse: {
+                  statuses: [200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',

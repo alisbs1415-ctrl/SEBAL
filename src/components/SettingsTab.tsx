@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   Archive,
+  Copy,
   Download,
   FileEdit,
   Lock,
@@ -8,12 +9,14 @@ import {
   Moon,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Sun,
   Trash2,
   Upload,
 } from 'lucide-react';
 import type { AppState } from '../types/hotel';
 import { DENOMINATIONS, formatCurrencySAR, isRoomUnavailable } from '../utils/roomHelpers';
+import { SEBAL_PUBLISH_URL } from '../sebal';
 import { ConfirmModal } from './ConfirmModal';
 import { PWAInstallButton } from './PWAInstallButton';
 import { usePWAInstall } from '../hooks/usePWAInstall';
@@ -31,6 +34,7 @@ interface SettingsTabProps {
   onResetAll: () => void;
   onRequestOpenDeletedArchive?: () => void;
   onRequestOpenTemplatesEditor?: () => void;
+  onRequestOpenManagerTemplatesEditor?: () => void;
   onImportBackup: (rawJson: string) => { ok: boolean; error?: string };
   onNotify: (text: string, tone?: 'teal' | 'sky' | 'red' | 'amber') => void;
 }
@@ -50,6 +54,7 @@ export function SettingsTab({
   onResetAll,
   onRequestOpenDeletedArchive,
   onRequestOpenTemplatesEditor,
+  onRequestOpenManagerTemplatesEditor,
   onImportBackup,
   onNotify,
 }: SettingsTabProps) {
@@ -65,10 +70,7 @@ export function SettingsTab({
       if ('serviceWorker' in navigator) {
         const registrations = await navigator.serviceWorker.getRegistrations();
         for (const reg of registrations) {
-          await reg.update().catch(() => {});
-          if (reg.waiting) {
-            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-          }
+          await reg.unregister().catch(() => {});
         }
       }
       if ('caches' in window) {
@@ -77,11 +79,32 @@ export function SettingsTab({
       }
       onNotify('جاري تحديث التطبيق وجلب أحدث نسخة من الخادم...', 'teal');
       window.setTimeout(() => {
-        window.location.reload();
+        window.location.replace(`${window.location.pathname}?_refresh=${Date.now()}`);
       }, 350);
     } catch {
       setIsCheckingUpdate(false);
       onNotify('تعذر فحص التحديثات، حاول إعادة تحميل الصفحة.', 'amber');
+    }
+  };
+
+  const handleCopyPublishUrl = async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(SEBAL_PUBLISH_URL);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = SEBAL_PUBLISH_URL;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      onNotify('تم نسخ رابط النشر بنجاح.', 'teal');
+    } catch {
+      onNotify('تعذر نسخ الرابط تلقائياً.', 'amber');
     }
   };
 
@@ -323,7 +346,7 @@ export function SettingsTab({
         </section>
       )}
 
-      {/* Templates & Permits Editor (Protected by Templates PIN 3030) */}
+      {/* Templates & Permits Editor (Protected by App Login PIN 3030) */}
       {onRequestOpenTemplatesEditor && (
         <section className="bg-[#121C1B] border border-[#4BB5A9]/30 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1.5">
@@ -332,16 +355,21 @@ export function SettingsTab({
               <h2 className="text-base sm:text-lg font-bold text-[#4BB5A9]">
                 تعديلات على النماذج والتصاريح
               </h2>
-              {Object.keys(state.templateImages || {}).length > 0 && (
+              {Object.keys(state.templateImages || {}).filter((k) => !k.startsWith('manager:'))
+                .length > 0 && (
                 <span className="font-mono-num min-w-[24px] h-5 px-1.5 rounded-full bg-teal-600 text-white text-[11px] font-extrabold flex items-center justify-center">
-                  {Object.keys(state.templateImages || {}).length}
+                  {
+                    Object.keys(state.templateImages || {}).filter(
+                      (k) => !k.startsWith('manager:')
+                    ).length
+                  }
                 </span>
               )}
             </div>
             <p className="text-xs text-slate-400">
-              تعديل نماذج خاص المدير، طلب إجازة، كروكي الفندق، نموذج استلام عهدة، والشهادات
-              والتصاريح برفع صورة أو ملف PDF مباشرة مع سجل حفظ التغيير لإرجاع النسخة القديمة، والدخول
-              محمي بنفس الرقم السري لقسم خاص المدير.
+              تعديل طلب إجازة، كروكي الفندق، نموذج استلام عهدة، والشهادات والتصاريح برفع صورة أو
+              ملف PDF مباشرة مع سجل حفظ التغيير لإرجاع النسخة القديمة، والدخول محمي بنفس كود الدخول
+              إلى التطبيق.
             </p>
           </div>
 
@@ -352,6 +380,44 @@ export function SettingsTab({
           >
             <Lock className="w-4 h-4 text-[#4BB5A9] shrink-0" />
             <span>فتح تعديلات النماذج والتصاريح</span>
+          </button>
+        </section>
+      )}
+
+      {/* Extracted Manager Templates Editor (Protected by GitHub خاص المدير PIN) */}
+      {onRequestOpenManagerTemplatesEditor && (
+        <section className="bg-[#121C1B] border border-amber-400/25 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-amber-300 shrink-0" />
+              <h2 className="text-base sm:text-lg font-bold text-amber-300">
+                تعديل خاص المدير
+              </h2>
+              {Object.keys(state.templateImages || {}).filter((k) => k.startsWith('manager:'))
+                .length > 0 && (
+                <span className="font-mono-num min-w-[24px] h-5 px-1.5 rounded-full bg-amber-600 text-white text-[11px] font-extrabold flex items-center justify-center">
+                  {
+                    Object.keys(state.templateImages || {}).filter((k) =>
+                      k.startsWith('manager:')
+                    ).length
+                  }
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-400">
+              تعديل نماذج خاص المدير (طلب الشراء، مباشرة العمل، إنجاز عمل، خصم راتب، المخالصة،
+              التعريف، تعميد الصرف، إنهاء خدمات عامل، إضافة بصمة) برفع صورة أو PDF مباشرة مع سجل
+              التغييرات، والدخول محمي بنفس الرقم السري لقسم خاص المدير.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={onRequestOpenManagerTemplatesEditor}
+            className="min-h-[46px] px-5 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/45 text-amber-200 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Lock className="w-4 h-4 text-amber-300 shrink-0" />
+            <span>فتح تعديل خاص المدير</span>
           </button>
         </section>
       )}
@@ -410,15 +476,26 @@ export function SettingsTab({
                 التطبيق مثبّت وجاهز للعمل من الشاشة الرئيسية بدون اتصال بالإنترنت.
               </div>
             )}
-            <button
-              type="button"
-              disabled={isCheckingUpdate}
-              onClick={() => void handleForceCheckUpdate()}
-              className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#0B1211] hover:bg-white/5 disabled:opacity-60 border border-white/15 text-xs font-bold text-sky-300 flex items-center justify-center gap-2 transition-colors"
-            >
-              <RefreshCw className={`w-4 h-4 shrink-0 ${isCheckingUpdate ? 'animate-spin' : ''}`} />
-              <span>{isCheckingUpdate ? 'جاري جلب أحدث نسخة...' : 'تحديث التطبيق وجلب آخر نسخة'}</span>
-            </button>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={isCheckingUpdate}
+                onClick={() => void handleForceCheckUpdate()}
+                className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#0B1211] hover:bg-white/5 disabled:opacity-60 border border-white/15 text-xs font-bold text-sky-300 flex items-center justify-center gap-2 transition-colors"
+              >
+                <RefreshCw className={`w-4 h-4 shrink-0 ${isCheckingUpdate ? 'animate-spin' : ''}`} />
+                <span>{isCheckingUpdate ? 'جاري جلب أحدث نسخة...' : 'تحديث التطبيق وجلب آخر نسخة'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleCopyPublishUrl()}
+                className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#0B1211] hover:bg-white/5 border border-white/15 text-xs font-bold text-teal-300 flex items-center justify-center gap-2 transition-colors"
+              >
+                <Copy className="w-4 h-4 shrink-0" />
+                <span>نسخ رابط النشر</span>
+              </button>
+            </div>
           </div>
 
           <div className="pt-3 border-t border-white/10 flex items-center justify-between gap-3">
