@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { VAULT_SAVE_STAFF_NAMES } from '../utils/roomHelpers';
 
 export type AuthStatus = 'unauthenticated' | 'authenticated' | 'guest';
 
@@ -11,22 +12,6 @@ interface StoredAuthState {
 
 const SAVED_AUTH_KEY = 'sebal_auth_saved_v1';
 const TAB_AUTH_KEY = 'sebal_auth_session_v1';
-const OFFLINE_SALT = 'sebal_auth_v1_salt';
-const OFFLINE_DIGEST_HEX =
-  'afb943ac1ac567b22a314a48992bc54eca25ec2341f2c1eaa1256595ad9bc336';
-
-async function verifyOfflineDigest(username: string, password: string): Promise<boolean> {
-  if (typeof window === 'undefined' || !window.crypto?.subtle) {
-    return false;
-  }
-  const encoder = new TextEncoder();
-  const data = encoder.encode(`${OFFLINE_SALT}:${username}:${password}`);
-  const hashBuffer = await window.crypto.subtle.digest('SHA-256', data);
-  const hashHex = Array.from(new Uint8Array(hashBuffer))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-  return hashHex === OFFLINE_DIGEST_HEX;
-}
 
 function loadInitialAuth(): {
   status: AuthStatus;
@@ -83,6 +68,7 @@ export function useAuth() {
   // Kept strictly in React memory for Authorization: Bearer API & WS requests
   const [sessionToken, setSessionToken] = useState<string | null>(null);
   const [needsServerReauth, setNeedsServerReauth] = useState(false);
+  const [vaultStaffNames, setVaultStaffNames] = useState<string[]>([...VAULT_SAVE_STAFF_NAMES]);
 
   const persistSession = useCallback(
     (status: 'authenticated' | 'guest', username: string, remember: boolean) => {
@@ -106,6 +92,36 @@ export function useAuth() {
     },
     []
   );
+
+  const fetchVaultStaffNames = useCallback(async (): Promise<string[]> => {
+    try {
+      const headers: Record<string, string> = {};
+      if (sessionToken) {
+        headers.Authorization = `Bearer ${sessionToken}`;
+      }
+      const res = await fetch('/api/vault/staff', {
+        credentials: 'same-origin',
+        headers,
+      });
+      if (!res.ok) return vaultStaffNames;
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        staffNames?: unknown;
+      };
+      if (Array.isArray(data.staffNames)) {
+        const cleaned = data.staffNames
+          .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+          .map((item) => item.trim());
+        if (cleaned.length > 0) {
+          setVaultStaffNames(cleaned);
+          return cleaned;
+        }
+      }
+    } catch {
+      // Offline fallback keeps last known list
+    }
+    return vaultStaffNames;
+  }, [sessionToken, vaultStaffNames]);
 
   // Verify existing server session cookie when restored from storage online
   useEffect(() => {
@@ -163,6 +179,12 @@ export function useAuth() {
     };
   }, [auth.status, sessionToken]);
 
+  useEffect(() => {
+    if (auth.status === 'unauthenticated') return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    void fetchVaultStaffNames();
+  }, [auth.status, sessionToken, fetchVaultStaffNames]);
+
   const login = useCallback(
     async (
       rawUsername: string,
@@ -215,26 +237,139 @@ export function useAuth() {
         });
         return { ok: true };
       } catch {
-        // Offline PWA fallback
-        const validOffline = await verifyOfflineDigest(username, password);
-        if (!validOffline) {
-          return {
-            ok: false,
-            error: 'اسم المستخدم أو كلمة المرور غير صحيحة — تم رفض الدخول.',
-          };
-        }
-        setSessionToken(null);
-        setNeedsServerReauth(false);
-        persistSession('authenticated', username, rememberMe);
-        setAuth({
-          status: 'authenticated',
-          username,
-          remembered: rememberMe,
-        });
-        return { ok: true };
+        return {
+          ok: false,
+          error: 'تعذر الاتصال بالخادم للتحقق من كلمة المرور — تأكد من اتصال الإنترنت.',
+        };
       }
     },
     [persistSession]
+  );
+
+  const verifyManagerPin = useCallback(
+    async (pin: string): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        };
+        if (sessionToken) {
+          headers.Authorization = `Bearer ${sessionToken}`;
+        }
+        const res = await fetch('/api/auth/verify-manager', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers,
+          body: JSON.stringify({ pin }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          error?: string;
+        };
+        if (res.status === 401 && data.error?.includes('انتهت الجلسة')) {
+          setNeedsServerReauth(true);
+        }
+        if (!res.ok || !data.ok) {
+          return {
+            ok: false,
+            error: data.error || 'كلمة السر غير صحيحة — لا يمكن الدخول إلى خاص المدير.',
+          };
+        }
+        return { ok: true };
+      } catch {
+        return {
+          ok: false,
+          error: 'تعذر الاتصال بالخادم للتحقق من كلمة سر خاص المدير.',
+        };
+      }
+    },
+    [sessionToken]
+  );
+
+  const verifyTemplatesPin = useCallback(
+    async (pin: string): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        };
+        if (sessionToken) {
+          headers.Authorization = `Bearer ${sessionToken}`;
+        }
+        const res = await fetch('/api/auth/verify-templates', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers,
+          body: JSON.stringify({ pin }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          error?: string;
+        };
+        if (res.status === 401 && data.error?.includes('انتهت الجلسة')) {
+          setNeedsServerReauth(true);
+        }
+        if (!res.ok || !data.ok) {
+          return {
+            ok: false,
+            error:
+              data.error ||
+              'الرقم السري غير صحيح — لا يمكن الدخول إلى تعديلات النماذج والتصاريح.',
+          };
+        }
+        return { ok: true };
+      } catch {
+        return {
+          ok: false,
+          error: 'تعذر الاتصال بالخادم للتحقق من الرقم السري.',
+        };
+      }
+    },
+    [sessionToken]
+  );
+
+  const verifyVaultPassword = useCallback(
+    async (
+      staffName: string,
+      password: string
+    ): Promise<{ ok: boolean; staffName?: string; error?: string }> => {
+      try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        };
+        if (sessionToken) {
+          headers.Authorization = `Bearer ${sessionToken}`;
+        }
+        const res = await fetch('/api/auth/verify-vault', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers,
+          body: JSON.stringify({ staffName, password }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          staffName?: string;
+          error?: string;
+        };
+        if (res.status === 401 && data.error?.includes('انتهت الجلسة')) {
+          setNeedsServerReauth(true);
+        }
+        if (!res.ok || !data.ok) {
+          return {
+            ok: false,
+            error: data.error || `كلمة المرور الخاصة بـ "${staffName}" غير صحيحة.`,
+          };
+        }
+        return { ok: true, staffName: data.staffName || staffName };
+      } catch {
+        return {
+          ok: false,
+          error: 'تعذر الاتصال بالخادم للتحقق من كلمة المرور.',
+        };
+      }
+    },
+    [sessionToken]
   );
 
   const loginAsGuest = useCallback(async () => {
@@ -300,6 +435,11 @@ export function useAuth() {
     isAuthenticated: auth.status !== 'unauthenticated',
     sessionToken,
     needsServerReauth,
+    vaultStaffNames,
+    fetchVaultStaffNames,
+    verifyManagerPin,
+    verifyTemplatesPin,
+    verifyVaultPassword,
     markServerAuthRequired: useCallback(() => setNeedsServerReauth(true), []),
     login,
     loginAsGuest,

@@ -1,26 +1,32 @@
 import { useState } from 'react';
-import { Plus, Printer, Trash2 } from 'lucide-react';
+import { Archive, Plus, Printer, Save, Trash2 } from 'lucide-react';
 import type { CustodyReceiptData, CustodyReceiptRow } from '../types/hotel';
 import { SEBAL_LOGO_URL, normalizeDigits } from '../utils/roomHelpers';
 
 interface CustodyReceiptSheetProps {
   data: CustodyReceiptData;
   isGuest?: boolean;
+  archiveCount?: number;
   onUpdate: (patch: Partial<CustodyReceiptData>) => void;
   onUpdateRow: (index: number, patch: Partial<CustodyReceiptRow>) => void;
   onAddRow: () => void;
   onRequestClear: () => void;
   onPrint?: () => void;
+  onSaveArchive?: () => void;
+  onOpenArchive?: () => void;
 }
 
 export function CustodyReceiptSheet({
   data,
   isGuest,
+  archiveCount = 0,
   onUpdate,
   onUpdateRow,
   onAddRow,
   onRequestClear,
   onPrint,
+  onSaveArchive,
+  onOpenArchive,
 }: CustodyReceiptSheetProps) {
   const [logoError, setLogoError] = useState(false);
 
@@ -332,22 +338,52 @@ export function CustodyReceiptSheet({
         </div>
       </div>
 
-      {/* Direct Print Action */}
-      <button
-        type="button"
-        onClick={() => {
-          if (onPrint) {
-            onPrint();
-          } else {
-            window.focus();
-            window.print();
-          }
-        }}
-        className="w-full min-h-[48px] px-5 py-3 rounded-full bg-sky-600/20 hover:bg-sky-600/30 border border-sky-400/45 text-sky-200 text-sm font-bold flex items-center justify-center gap-2 transition-colors"
-      >
-        <Printer className="w-4 h-4 text-sky-300" />
-        <span>طباعة مباشرة</span>
-      </button>
+      {/* Bottom Actions: Direct Print + Save + Archive */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 print:hidden">
+        <button
+          type="button"
+          onClick={() => {
+            if (onPrint) {
+              onPrint();
+            } else {
+              window.focus();
+              window.print();
+            }
+          }}
+          className="w-full min-h-[48px] px-4 py-3 rounded-full bg-sky-600/20 hover:bg-sky-600/30 border border-sky-400/45 text-sky-200 text-sm font-bold flex items-center justify-center gap-2 transition-colors"
+        >
+          <Printer className="w-4 h-4 text-sky-300 shrink-0" />
+          <span>طباعة مباشرة</span>
+        </button>
+
+        {onSaveArchive && (
+          <button
+            type="button"
+            disabled={isGuest}
+            onClick={onSaveArchive}
+            className="w-full min-h-[48px] px-4 py-3 rounded-full bg-teal-600 hover:bg-teal-500 disabled:opacity-50 disabled:pointer-events-none text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors shadow-sm"
+          >
+            <Save className="w-4 h-4 shrink-0" />
+            <span>حفظ بالتاريخ والساعة</span>
+          </button>
+        )}
+
+        {onOpenArchive && (
+          <button
+            type="button"
+            onClick={onOpenArchive}
+            className="w-full min-h-[48px] px-4 py-3 rounded-full bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/45 text-amber-200 text-sm font-bold flex items-center justify-center gap-2 transition-colors"
+          >
+            <Archive className="w-4 h-4 text-amber-300 shrink-0" />
+            <span>الأرشيف</span>
+            {archiveCount > 0 && (
+              <span className="font-mono-num min-w-[20px] h-5 px-1.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold flex items-center justify-center">
+                {archiveCount}
+              </span>
+            )}
+          </button>
+        )}
+      </div>
     </div>
   );
 }

@@ -5,9 +5,14 @@ import type {
   AccountsSavedRecord,
   AccountsSheetData,
   AppState,
+  CertificatePermitItem,
   Company,
   CustodyReceiptData,
   CustodyReceiptRow,
+  CustodySavedRecord,
+  DeletedArchiveFolder,
+  DeletedArchiveItem,
+  DeletedTableSnapshotPayload,
   DenominationValue,
   DisbursementApprovalData,
   EmployeeProfileData,
@@ -17,9 +22,12 @@ import type {
   EmployeeProfileReferenceRow,
   EvalGrade,
   FinalSettlementData,
+  FingerprintDeclarationData,
+  HotelRiyalBreakdowns,
   LeaveRequestData,
   LeaveSavedRecord,
   LeaveType,
+  LinkedHotelKey,
   ManagerRecordFolder,
   ManagerSavedRecord,
   PurchaseOrderData,
@@ -28,23 +36,30 @@ import type {
   RoomStatus,
   RoomType,
   SalaryDeductionData,
+  TemplateChangeEntry,
   UndoEntry,
   WorkCommencementData,
   WorkCompletionData,
+  WorkerTerminationData,
 } from '../types/hotel';
 import {
+  ACCOUNTS_RIYAL_DENOMS,
   DEFAULT_CUSTODY_ROW_COUNT,
   DEFAULT_PURCHASE_ROW_COUNT,
+  MANAGER_FOLDER_LABELS,
   buildAccountsRecordMeta,
+  buildCustodyRecordMeta,
   buildLeaveRecordMeta,
   buildManagerRecordMeta,
   computeLeaveDays,
+  createDefaultCertificates,
   createEmptyAccountsSheet,
   createEmptyCustodyReceipt,
   createEmptyCustodyRow,
   createEmptyDisbursementApproval,
   createEmptyEmployeeProfile,
   createEmptyFinalSettlement,
+  createEmptyFingerprintDeclaration,
   createEmptyLeaveRequest,
   createEmptyPurchaseOrder,
   createEmptyPurchaseRow,
@@ -52,8 +67,14 @@ import {
   createEmptyVault,
   createEmptyWorkCommencement,
   createEmptyWorkCompletion,
+  createEmptyWorkerTermination,
+  formatSavedDateTime,
+  formatSavedDateTimeWithDay,
   generateId,
+  getTemplateDisplayLabel,
+  normalizeArabicSearchText,
   normalizeDigits,
+  sanitizeSafeTemplateImageUrl,
 } from '../utils/roomHelpers';
 
 const STORAGE_KEY = 'hotel_ops_state_v1';
@@ -67,6 +88,11 @@ const ACCOUNTS_ARCHIVE_BACKUP_KEY = 'hotel_ops_accounts_archive_v1';
 const ACCOUNTS_ARCHIVE_DELETED_KEY = 'hotel_ops_accounts_deleted_v1';
 const LEAVE_ARCHIVE_BACKUP_KEY = 'hotel_ops_leave_archive_v1';
 const LEAVE_ARCHIVE_DELETED_KEY = 'hotel_ops_leave_deleted_v1';
+const CUSTODY_ARCHIVE_BACKUP_KEY = 'hotel_ops_custody_archive_v1';
+const CUSTODY_ARCHIVE_DELETED_KEY = 'hotel_ops_custody_deleted_v1';
+const DELETED_ARCHIVE_BACKUP_KEY = 'hotel_ops_deleted_archive_v1';
+const DELETED_ARCHIVE_PURGED_KEY = 'hotel_ops_deleted_archive_purged_v1';
+const MAX_DELETED_ARCHIVE = 250;
 const MAX_HISTORY = 20;
 
 export interface UseHotelStoreOptions {
@@ -136,10 +162,17 @@ function createInitialSeedState(): AppState {
     finalSettlement: createEmptyFinalSettlement(),
     employeeProfile: createEmptyEmployeeProfile(),
     disbursementApproval: createEmptyDisbursementApproval(),
+    workerTermination: createEmptyWorkerTermination(),
+    fingerprintDeclaration: createEmptyFingerprintDeclaration(),
     custodyReceipt: createEmptyCustodyReceipt(),
     managerArchive: [],
     accountsArchive: [],
     leaveArchive: [],
+    custodyArchive: [],
+    deletedArchive: [],
+    certificates: createDefaultCertificates(),
+    templateImages: {},
+    templateHistory: [],
     settings: {
       operatorName: 'ali',
     },
@@ -550,6 +583,112 @@ function normalizeCustodyReceipt(
   };
 }
 
+function normalizeWorkerTermination(
+  raw?: Partial<WorkerTerminationData> | null
+): WorkerTerminationData {
+  const base = createEmptyWorkerTermination();
+  if (!raw || typeof raw !== 'object') return base;
+  const s = (val: unknown) => (typeof val === 'string' ? val : '');
+  return {
+    employeeName: s(raw.employeeName),
+    idNumber: s(raw.idNumber),
+    jobTitle: s(raw.jobTitle),
+    lastWorkDate: s(raw.lastWorkDate),
+    supervisorSignature: s(raw.supervisorSignature),
+    timeKeeperSignature: s(raw.timeKeeperSignature),
+    hotelManagerSignature: s(raw.hotelManagerSignature),
+    hrSignature: s(raw.hrSignature),
+  };
+}
+
+function normalizeFingerprintDeclaration(
+  raw?: Partial<FingerprintDeclarationData> | null
+): FingerprintDeclarationData {
+  const base = createEmptyFingerprintDeclaration();
+  if (!raw || typeof raw !== 'object') return base;
+  const s = (val: unknown) => (typeof val === 'string' ? val : '');
+  return {
+    employeeName: s(raw.employeeName),
+    civilRegistry: s(raw.civilRegistry),
+    missedCheckIn: Boolean(raw.missedCheckIn),
+    checkInTime: s(raw.checkInTime),
+    missedCheckOut: Boolean(raw.missedCheckOut),
+    checkOutTime: s(raw.checkOutTime),
+    permissionExcuse: Boolean(raw.permissionExcuse),
+    dayName: s(raw.dayName),
+    date: s(raw.date),
+    reason: s(raw.reason),
+    employeeSignature: s(raw.employeeSignature),
+    directManagerName: s(raw.directManagerName),
+    directManagerSignature: s(raw.directManagerSignature),
+    hrUnitManagerName: s(raw.hrUnitManagerName),
+    hrUnitManagerSignature: s(raw.hrUnitManagerSignature),
+    adminEfficiencyManagerName: s(raw.adminEfficiencyManagerName),
+    adminEfficiencyManagerSignature: s(raw.adminEfficiencyManagerSignature),
+  };
+}
+
+function normalizeCertificates(raw?: unknown): CertificatePermitItem[] {
+  if (!Array.isArray(raw)) return createDefaultCertificates();
+  const s = (val: unknown) => (typeof val === 'string' ? val.trim() : '');
+  const list = raw
+    .filter(
+      (item): item is CertificatePermitItem =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as CertificatePermitItem).id === 'string' &&
+        typeof (item as CertificatePermitItem).title === 'string'
+    )
+    .slice(0, 60)
+    .map((item) => ({
+      id: item.id.trim().slice(0, 80),
+      title: s(item.title).slice(0, 120),
+    }))
+    .filter((item) => item.id && item.title);
+  return list.length > 0 ? list : [];
+}
+
+function normalizeTemplateImages(raw?: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!key || typeof key !== 'string' || key.length > 120) continue;
+    const safeUrl = sanitizeSafeTemplateImageUrl(val);
+    if (safeUrl) {
+      out[key] = safeUrl;
+    }
+  }
+  return out;
+}
+
+function normalizeTemplateHistory(raw?: unknown): TemplateChangeEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const s = (val: unknown, fallback = '') => (typeof val === 'string' ? val : fallback);
+  return raw
+    .filter(
+      (item): item is TemplateChangeEntry =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as TemplateChangeEntry).id === 'string' &&
+        typeof (item as TemplateChangeEntry).templateKey === 'string'
+    )
+    .slice(0, 40)
+    .map((item) => {
+      const changedAt = typeof item.changedAt === 'number' ? item.changedAt : Date.now();
+      const dt = formatSavedDateTime(changedAt);
+      return {
+        id: item.id,
+        templateKey: item.templateKey.slice(0, 120),
+        templateLabel: s(item.templateLabel) || item.templateKey,
+        previousImageUrl: sanitizeSafeTemplateImageUrl(item.previousImageUrl),
+        newImageUrl: sanitizeSafeTemplateImageUrl(item.newImageUrl),
+        changedAt,
+        changedDateStr: s(item.changedDateStr) || dt.dateStr,
+        changedTimeStr: s(item.changedTimeStr) || dt.timeStr,
+      };
+    });
+}
+
 const VALID_MANAGER_FOLDERS = new Set<ManagerRecordFolder>([
   'purchase',
   'commencement',
@@ -558,6 +697,8 @@ const VALID_MANAGER_FOLDERS = new Set<ManagerRecordFolder>([
   'settlement',
   'profile',
   'disbursement',
+  'termination',
+  'fingerprint',
 ]);
 
 function normalizeManagerArchive(raw?: unknown): ManagerSavedRecord[] {
@@ -602,6 +743,14 @@ function normalizeManagerArchive(raw?: unknown): ManagerSavedRecord[] {
         folder === 'disbursement' && item.disbursementApproval
           ? normalizeDisbursementApproval(item.disbursementApproval)
           : undefined;
+      const wt =
+        folder === 'termination' && item.workerTermination
+          ? normalizeWorkerTermination(item.workerTermination)
+          : undefined;
+      const fp =
+        folder === 'fingerprint' && item.fingerprintDeclaration
+          ? normalizeFingerprintDeclaration(item.fingerprintDeclaration)
+          : undefined;
       const savedAt = typeof item.savedAt === 'number' ? item.savedAt : Date.now();
       const meta = buildManagerRecordMeta(folder, savedAt, {
         purchaseOrder: po,
@@ -611,6 +760,8 @@ function normalizeManagerArchive(raw?: unknown): ManagerSavedRecord[] {
         finalSettlement: fs,
         employeeProfile: ep,
         disbursementApproval: da,
+        workerTermination: wt,
+        fingerprintDeclaration: fp,
       });
       return {
         id: item.id,
@@ -629,6 +780,8 @@ function normalizeManagerArchive(raw?: unknown): ManagerSavedRecord[] {
         ...(fs ? { finalSettlement: fs } : {}),
         ...(ep ? { employeeProfile: ep } : {}),
         ...(da ? { disbursementApproval: da } : {}),
+        ...(wt ? { workerTermination: wt } : {}),
+        ...(fp ? { fingerprintDeclaration: fp } : {}),
       };
     });
 }
@@ -777,9 +930,11 @@ function normalizeAccountsArchive(raw?: unknown): AccountsSavedRecord[] {
     .map((item) => {
       const normalizedAccounts = normalizeAccountsSheet(item.accounts);
       const savedAt = typeof item.savedAt === 'number' ? item.savedAt : Date.now();
-      const meta = buildAccountsRecordMeta(savedAt, normalizedAccounts);
+      const savedBy = s(item.savedBy).trim();
+      const meta = buildAccountsRecordMeta(savedAt, normalizedAccounts, savedBy);
       return {
         id: item.id,
+        ...(savedBy ? { savedBy } : {}),
         title: s(item.title) || meta.title,
         subtitle: s(item.subtitle) || meta.subtitle,
         savedAt,
@@ -899,12 +1054,571 @@ function mergeLeaveArchives(
     .slice(0, 500);
 }
 
+function normalizeCustodyArchive(raw?: unknown): CustodySavedRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const s = (val: unknown, fallback = '') => (typeof val === 'string' ? val : fallback);
+  return raw
+    .filter(
+      (item): item is CustodySavedRecord =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as CustodySavedRecord).id === 'string' &&
+        Boolean((item as CustodySavedRecord).custodyReceipt)
+    )
+    .slice(0, 500)
+    .map((item) => {
+      const normalizedCustody = normalizeCustodyReceipt(item.custodyReceipt);
+      const savedAt = typeof item.savedAt === 'number' ? item.savedAt : Date.now();
+      const meta = buildCustodyRecordMeta(savedAt, normalizedCustody);
+      return {
+        id: item.id,
+        receiverName: s(item.receiverName).trim() || meta.receiverName,
+        title: s(item.title) || meta.title,
+        subtitle: s(item.subtitle) || meta.subtitle,
+        savedAt,
+        savedDateStr: s(item.savedDateStr) || meta.savedDateStr,
+        savedDayName: s(item.savedDayName) || meta.savedDayName,
+        savedTimeStr: s(item.savedTimeStr) || meta.savedTimeStr,
+        searchText: s(item.searchText) || meta.searchText,
+        custodyReceipt: normalizedCustody,
+      };
+    });
+}
+
+function loadBackupCustodyArchive(): CustodySavedRecord[] {
+  try {
+    const raw = localStorage.getItem(CUSTODY_ARCHIVE_BACKUP_KEY);
+    if (!raw) return [];
+    return normalizeCustodyArchive(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+function saveBackupCustodyArchive(records: CustodySavedRecord[]) {
+  try {
+    localStorage.setItem(
+      CUSTODY_ARCHIVE_BACKUP_KEY,
+      JSON.stringify(normalizeCustodyArchive(records))
+    );
+  } catch {
+    // ignore
+  }
+}
+
+function mergeCustodyArchives(
+  ...lists: Array<CustodySavedRecord[] | undefined>
+): CustodySavedRecord[] {
+  const deleted = loadDeletedIdsByKey(CUSTODY_ARCHIVE_DELETED_KEY);
+  const byId = new Map<string, CustodySavedRecord>();
+  for (const list of lists) {
+    for (const item of normalizeCustodyArchive(list)) {
+      if (!deleted.has(item.id)) {
+        byId.set(item.id, item);
+      }
+    }
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => b.savedAt - a.savedAt)
+    .slice(0, 500);
+}
+
+const VALID_DELETED_FOLDERS = new Set<DeletedArchiveFolder>([
+  'accounts',
+  'manager',
+  'tables',
+  'leave',
+]);
+const VALID_SNAPSHOT_KINDS = new Set<DeletedTableSnapshotPayload['kind']>([
+  'room',
+  'company',
+  'rooms_batch',
+  'custody',
+]);
+
+function normalizeDeletedArchive(raw?: unknown): DeletedArchiveItem[] {
+  if (!Array.isArray(raw)) return [];
+  const s = (val: unknown, fallback = '') => (typeof val === 'string' ? val : fallback);
+  return raw
+    .filter(
+      (item): item is DeletedArchiveItem =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as DeletedArchiveItem).id === 'string' &&
+        VALID_DELETED_FOLDERS.has((item as DeletedArchiveItem).folder)
+    )
+    .slice(0, MAX_DELETED_ARCHIVE)
+    .map((item) => {
+      const deletedAt = typeof item.deletedAt === 'number' ? item.deletedAt : Date.now();
+      const { dateStr, dayName, timeStr } = formatSavedDateTimeWithDay(deletedAt);
+      const out: DeletedArchiveItem = {
+        id: item.id,
+        folder: item.folder,
+        sourceLabel: s(item.sourceLabel) || item.folder,
+        title: s(item.title) || 'عنصر محذوف',
+        subtitle: s(item.subtitle),
+        deletedAt,
+        deletedDateStr: s(item.deletedDateStr) || dateStr,
+        deletedDayName: s(item.deletedDayName) || dayName,
+        deletedTimeStr: s(item.deletedTimeStr) || timeStr,
+        searchText: s(item.searchText),
+      };
+
+      if (item.accountsRecord && item.accountsRecord.accounts) {
+        const normAcc = normalizeAccountsArchive([item.accountsRecord])[0];
+        if (normAcc) out.accountsRecord = normAcc;
+      }
+      if (item.managerRecord) {
+        const normMgr = normalizeManagerArchive([item.managerRecord])[0];
+        if (normMgr) out.managerRecord = normMgr;
+      }
+      if (item.leaveRecord && item.leaveRecord.leaveRequest) {
+        const normLeave = normalizeLeaveArchive([item.leaveRecord])[0];
+        if (normLeave) out.leaveRecord = normLeave;
+      }
+      if (
+        item.tableSnapshot &&
+        typeof item.tableSnapshot === 'object' &&
+        VALID_SNAPSHOT_KINDS.has(item.tableSnapshot.kind)
+      ) {
+        const ts = item.tableSnapshot;
+        out.tableSnapshot = {
+          kind: ts.kind,
+          ...(Array.isArray(ts.rooms)
+            ? {
+                rooms: ts.rooms
+                  .filter(
+                    (r): r is RoomItem =>
+                      Boolean(r) && typeof r.id === 'string' && typeof r.number === 'string'
+                  )
+                  .slice(0, 500),
+              }
+            : {}),
+          ...(Array.isArray(ts.companies)
+            ? {
+                companies: ts.companies
+                  .filter(
+                    (c): c is Company =>
+                      Boolean(c) && typeof c.id === 'string' && typeof c.name === 'string'
+                  )
+                  .slice(0, 100),
+              }
+            : {}),
+          ...(ts.custodyReceipt
+            ? { custodyReceipt: normalizeCustodyReceipt(ts.custodyReceipt) }
+            : {}),
+          ...(ts.custodyRecord && ts.custodyRecord.custodyReceipt
+            ? (() => {
+                const normCustodyRec = normalizeCustodyArchive([ts.custodyRecord])[0];
+                return normCustodyRec ? { custodyRecord: normCustodyRec } : {};
+              })()
+            : {}),
+        };
+      }
+      return out;
+    });
+}
+
+function loadBackupDeletedArchive(): DeletedArchiveItem[] {
+  try {
+    const raw = localStorage.getItem(DELETED_ARCHIVE_BACKUP_KEY);
+    if (!raw) return [];
+    return normalizeDeletedArchive(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+function saveBackupDeletedArchive(items: DeletedArchiveItem[]) {
+  try {
+    localStorage.setItem(
+      DELETED_ARCHIVE_BACKUP_KEY,
+      JSON.stringify(normalizeDeletedArchive(items))
+    );
+  } catch {
+    // ignore
+  }
+}
+
+function mergeDeletedArchives(
+  ...lists: Array<DeletedArchiveItem[] | undefined>
+): DeletedArchiveItem[] {
+  const purged = loadDeletedIdsByKey(DELETED_ARCHIVE_PURGED_KEY);
+  const byId = new Map<string, DeletedArchiveItem>();
+  for (const list of lists) {
+    for (const item of normalizeDeletedArchive(list)) {
+      if (!purged.has(item.id)) {
+        byId.set(item.id, item);
+      }
+    }
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => b.deletedAt - a.deletedAt)
+    .slice(0, MAX_DELETED_ARCHIVE);
+}
+
+function appendDeletedArchiveItem(
+  existing: DeletedArchiveItem[] | undefined,
+  item: DeletedArchiveItem
+): DeletedArchiveItem[] {
+  clearDeletedIdByKey(DELETED_ARCHIVE_PURGED_KEY, item.id);
+  return [item, ...normalizeDeletedArchive(existing)].slice(0, MAX_DELETED_ARCHIVE);
+}
+
+function makeDeletedAccountsItem(
+  rec: AccountsSavedRecord,
+  sourceLabel = 'الخزنة'
+): DeletedArchiveItem {
+  const deletedAt = Date.now();
+  const { dateStr, dayName, timeStr } = formatSavedDateTimeWithDay(deletedAt);
+  return {
+    id: generateId('del_acc'),
+    folder: 'accounts',
+    sourceLabel,
+    title: rec.title,
+    subtitle: rec.subtitle,
+    deletedAt,
+    deletedDateStr: dateStr,
+    deletedDayName: dayName,
+    deletedTimeStr: timeStr,
+    searchText: normalizeArabicSearchText(
+      `${rec.searchText} ${sourceLabel} الخزنة ${dateStr} ${dayName} ${timeStr}`
+    ),
+    accountsRecord: rec,
+  };
+}
+
+function makeDeletedManagerItem(
+  rec: ManagerSavedRecord,
+  sourceLabel = 'خاص المدير'
+): DeletedArchiveItem {
+  const deletedAt = Date.now();
+  const { dateStr, dayName, timeStr } = formatSavedDateTimeWithDay(deletedAt);
+  return {
+    id: generateId('del_mgr'),
+    folder: 'manager',
+    sourceLabel,
+    title: rec.title,
+    subtitle: rec.subtitle,
+    deletedAt,
+    deletedDateStr: dateStr,
+    deletedDayName: dayName,
+    deletedTimeStr: timeStr,
+    searchText: normalizeArabicSearchText(
+      `${rec.searchText} ${sourceLabel} ${MANAGER_FOLDER_LABELS[rec.folder]} ${dateStr} ${dayName} ${timeStr}`
+    ),
+    managerRecord: rec,
+  };
+}
+
+function makeDeletedLeaveItem(
+  rec: LeaveSavedRecord,
+  sourceLabel = 'طلبات الإجازة'
+): DeletedArchiveItem {
+  const deletedAt = Date.now();
+  const { dateStr, dayName, timeStr } = formatSavedDateTimeWithDay(deletedAt);
+  return {
+    id: generateId('del_lv'),
+    folder: 'leave',
+    sourceLabel,
+    title: rec.title,
+    subtitle: rec.subtitle,
+    deletedAt,
+    deletedDateStr: dateStr,
+    deletedDayName: dayName,
+    deletedTimeStr: timeStr,
+    searchText: normalizeArabicSearchText(
+      `${rec.searchText} ${sourceLabel} طلب إجازة ${dateStr} ${dayName} ${timeStr}`
+    ),
+    leaveRecord: rec,
+  };
+}
+
+function makeDeletedTableItem(
+  title: string,
+  subtitle: string,
+  tableSnapshot: DeletedTableSnapshotPayload,
+  sourceLabel = 'الجدول والغرف'
+): DeletedArchiveItem {
+  const deletedAt = Date.now();
+  const { dateStr, dayName, timeStr } = formatSavedDateTimeWithDay(deletedAt);
+  const roomNumbers = (tableSnapshot.rooms || []).map((r) => r.number).join(' ');
+  const companyNames = (tableSnapshot.companies || []).map((c) => c.name).join(' ');
+  const custodyWords = tableSnapshot.custodyReceipt
+    ? [
+        tableSnapshot.custodyReceipt.receiverName,
+        tableSnapshot.custodyReceipt.delivererName,
+        ...tableSnapshot.custodyReceipt.rows.map((r) => r.itemDetails),
+      ].join(' ')
+    : '';
+  return {
+    id: generateId('del_tbl'),
+    folder: 'tables',
+    sourceLabel,
+    title,
+    subtitle,
+    deletedAt,
+    deletedDateStr: dateStr,
+    deletedDayName: dayName,
+    deletedTimeStr: timeStr,
+    searchText: normalizeArabicSearchText(
+      `${title} ${subtitle} ${sourceLabel} ${roomNumbers} ${companyNames} ${custodyWords} ${dateStr} ${dayName} ${timeStr}`
+    ),
+    tableSnapshot,
+  };
+}
+
+function makeDeletedCustodyItem(
+  rec: CustodySavedRecord,
+  sourceLabel = 'أرشيف استلام العهدة'
+): DeletedArchiveItem {
+  const deletedAt = Date.now();
+  const { dateStr, dayName, timeStr } = formatSavedDateTimeWithDay(deletedAt);
+  return {
+    id: generateId('del_cust'),
+    folder: 'tables',
+    sourceLabel,
+    title: rec.title,
+    subtitle: rec.subtitle,
+    deletedAt,
+    deletedDateStr: dateStr,
+    deletedDayName: dayName,
+    deletedTimeStr: timeStr,
+    searchText: normalizeArabicSearchText(
+      `${rec.searchText} ${sourceLabel} استلام عهدة ${dateStr} ${dayName} ${timeStr}`
+    ),
+    tableSnapshot: {
+      kind: 'custody',
+      custodyReceipt: rec.custodyReceipt,
+      custodyRecord: rec,
+    },
+  };
+}
+
+function hasAccountsContent(acc: AccountsSheetData): boolean {
+  const riyalSum = Object.values(acc.riyalCounts || {}).reduce((s, n) => s + (n || 0), 0);
+  const dollarSum = Object.values(acc.dollarCounts || {}).reduce((s, n) => s + (n || 0), 0);
+  return (
+    riyalSum > 0 ||
+    dollarSum > 0 ||
+    (acc.sebalAlmasy || 0) > 0 ||
+    (acc.sebal || 0) > 0 ||
+    (acc.sebalPlus || 0) > 0 ||
+    (acc.insurance || 0) > 0 ||
+    (acc.accounts || 0) > 0 ||
+    (acc.signature || '').trim().length > 0
+  );
+}
+
+function hasLeaveContent(l: LeaveRequestData): boolean {
+  return Boolean(
+    l.applicantName.trim() ||
+      l.jobTitle.trim() ||
+      l.department.trim() ||
+      l.telExt.trim() ||
+      l.startDate.trim() ||
+      l.endDate.trim() ||
+      l.vacationDays.trim() ||
+      l.leaveType ||
+      l.otherReason.trim() ||
+      l.employeeSignature.trim() ||
+      l.managerOpinion.trim() ||
+      l.managerName.trim()
+  );
+}
+
+function hasPurchaseContent(p: PurchaseOrderData): boolean {
+  return Boolean(
+    p.orderNumber.trim() ||
+      p.deptHeadSignature.trim() ||
+      p.purchasingManagerSignature.trim() ||
+      p.financeManagerSignature.trim() ||
+      p.storekeeperSignature.trim() ||
+      p.rows.some(
+        (r) =>
+          r.itemName.trim() ||
+          r.unit.trim() ||
+          r.quantity.trim() ||
+          r.unitPrice.trim() ||
+          r.supplierName.trim() ||
+          r.supplyOrderNo.trim()
+      )
+  );
+}
+
+function hasWorkCommencementContent(w: WorkCommencementData): boolean {
+  return Boolean(
+    w.employeeName.trim() ||
+      w.jobNumber.trim() ||
+      w.orgUnit.trim() ||
+      w.appointmentLetterNo.trim() ||
+      w.department.trim() ||
+      w.jobTitle.trim() ||
+      w.actualStartDate.trim() ||
+      w.empSignature.trim() ||
+      w.directManagerSignature.trim() ||
+      w.hrNotes.trim()
+  );
+}
+
+function hasWorkCompletionContent(w: WorkCompletionData): boolean {
+  return Boolean(
+    w.applicantName.trim() ||
+      w.jobTitle.trim() ||
+      w.department.trim() ||
+      w.workTypeAndDate.trim() ||
+      w.completionEndDate.trim() ||
+      w.issueAndRepairDesc.trim() ||
+      w.employeeSignature.trim() ||
+      w.directManagerSignature.trim() ||
+      w.adminManagerSignature.trim()
+  );
+}
+
+function hasSalaryDeductionContent(s: SalaryDeductionData): boolean {
+  return Boolean(
+    s.employeeName.trim() ||
+      s.residencyNumber.trim() ||
+      s.jobTitle.trim() ||
+      s.department.trim() ||
+      s.deductionReason.trim() ||
+      s.deductionAmount.trim() ||
+      s.directManagerSignature.trim() ||
+      s.hrOfficerSignature.trim()
+  );
+}
+
+function hasFinalSettlementContent(f: FinalSettlementData): boolean {
+  return Boolean(
+    f.employeeName.trim() ||
+      f.residencyNumber.trim() ||
+      f.jobTitle.trim() ||
+      f.terminationReason.trim() ||
+      f.netSettlement.trim() ||
+      f.employeeSignature.trim() ||
+      f.directManagerSignature.trim()
+  );
+}
+
+function hasEmployeeProfileContent(e: EmployeeProfileData): boolean {
+  return Boolean(
+    e.nameAr.trim() ||
+      e.nameEn.trim() ||
+      e.positionAppliedAr.trim() ||
+      e.positionAppliedEn.trim() ||
+      e.idCardNoAr.trim() ||
+      e.idCardNoEn.trim() ||
+      e.passportNoAr.trim() ||
+      e.passportNoEn.trim() ||
+      e.applicantSignatureAr.trim()
+  );
+}
+
+function hasDisbursementContent(d: DisbursementApprovalData): boolean {
+  return Boolean(
+    d.financeDeptRef.trim() ||
+      d.applicantName.trim() ||
+      d.amountNumeric.trim() ||
+      d.amountWords.trim() ||
+      d.serviceDescription.trim() ||
+      d.managementOpinion.trim() ||
+      d.officerSignature.trim() ||
+      d.generalManagerSignature.trim()
+  );
+}
+
+function hasCustodyContent(c: CustodyReceiptData): boolean {
+  return Boolean(
+    c.receiverSignature.trim() ||
+      c.receiverName.trim() ||
+      c.delivererSignature.trim() ||
+      c.delivererName.trim() ||
+      c.rows.some(
+        (r) =>
+          r.itemDetails.trim() ||
+          r.quantity.trim() ||
+          r.condition.trim() ||
+          r.value.trim() ||
+          r.notes.trim()
+      )
+  );
+}
+
+function hasWorkerTerminationContent(w: WorkerTerminationData): boolean {
+  return Boolean(
+    w.employeeName.trim() ||
+      w.idNumber.trim() ||
+      w.jobTitle.trim() ||
+      w.lastWorkDate.trim() ||
+      w.supervisorSignature.trim() ||
+      w.timeKeeperSignature.trim() ||
+      w.hotelManagerSignature.trim() ||
+      w.hrSignature.trim()
+  );
+}
+
+function hasFingerprintDeclarationContent(f: FingerprintDeclarationData): boolean {
+  return Boolean(
+    f.employeeName.trim() ||
+      f.civilRegistry.trim() ||
+      f.missedCheckIn ||
+      f.checkInTime.trim() ||
+      f.missedCheckOut ||
+      f.checkOutTime.trim() ||
+      f.permissionExcuse ||
+      f.dayName.trim() ||
+      f.date.trim() ||
+      f.reason.trim() ||
+      f.employeeSignature.trim() ||
+      f.directManagerName.trim() ||
+      f.directManagerSignature.trim() ||
+      f.hrUnitManagerName.trim() ||
+      f.hrUnitManagerSignature.trim() ||
+      f.adminEfficiencyManagerName.trim() ||
+      f.adminEfficiencyManagerSignature.trim()
+  );
+}
+
+function normalizeRiyalCountsMap(
+  raw?: Partial<Record<AccountsRiyalDenom, number>> | null
+): Record<AccountsRiyalDenom, number> {
+  const empty = createEmptyAccountsSheet().riyalCounts;
+  if (!raw || typeof raw !== 'object') return empty;
+  for (const denom of ACCOUNTS_RIYAL_DENOMS) {
+    const val = raw[denom];
+    empty[denom] =
+      typeof val === 'number' && Number.isFinite(val) && val >= 0 ? Math.floor(val) : 0;
+  }
+  return empty;
+}
+
+function normalizeHotelRiyalBreakdowns(
+  raw?: HotelRiyalBreakdowns | null
+): HotelRiyalBreakdowns | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: HotelRiyalBreakdowns = {};
+  const keys: LinkedHotelKey[] = ['sebalPlus', 'sebalAlmasy', 'sebal'];
+  for (const key of keys) {
+    if (raw[key] && typeof raw[key] === 'object') {
+      out[key] = normalizeRiyalCountsMap(raw[key]);
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function normalizeAccountsSheet(raw?: Partial<AccountsSheetData> | null): AccountsSheetData {
   const base = createEmptyAccountsSheet();
   if (!raw || typeof raw !== 'object') return base;
+  const linkedHotel =
+    raw.linkedHotel === 'sebalPlus' ||
+    raw.linkedHotel === 'sebalAlmasy' ||
+    raw.linkedHotel === 'sebal'
+      ? raw.linkedHotel
+      : null;
+  const hotelRiyalBreakdowns = normalizeHotelRiyalBreakdowns(raw.hotelRiyalBreakdowns);
   return {
     date: typeof raw.date === 'string' && raw.date.trim() ? raw.date : base.date,
-    riyalCounts: { ...base.riyalCounts, ...(raw.riyalCounts || {}) },
+    riyalCounts: normalizeRiyalCountsMap(raw.riyalCounts),
     dollarCounts: { ...base.dollarCounts, ...(raw.dollarCounts || {}) },
     dollarRate:
       typeof raw.dollarRate === 'number' && Number.isFinite(raw.dollarRate) && raw.dollarRate > 0
@@ -929,6 +1643,8 @@ function normalizeAccountsSheet(raw?: Partial<AccountsSheetData> | null): Accoun
         ? raw.accounts
         : 0,
     signature: typeof raw.signature === 'string' ? raw.signature : '',
+    ...(linkedHotel ? { linkedHotel } : {}),
+    ...(hotelRiyalBreakdowns ? { hotelRiyalBreakdowns } : {}),
   };
 }
 
@@ -936,6 +1652,8 @@ function loadStateFromStorage(): AppState {
   const backupArchive = loadBackupArchive();
   const backupAccountsArchive = loadBackupAccountsArchive();
   const backupLeaveArchive = loadBackupLeaveArchive();
+  const backupCustodyArchive = loadBackupCustodyArchive();
+  const backupDeletedArchive = loadBackupDeletedArchive();
   try {
     const initialized = localStorage.getItem(INIT_KEY);
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -944,6 +1662,8 @@ function loadStateFromStorage(): AppState {
       seed.managerArchive = mergeManagerArchives(backupArchive);
       seed.accountsArchive = mergeAccountsArchives(backupAccountsArchive);
       seed.leaveArchive = mergeLeaveArchives(backupLeaveArchive);
+      seed.custodyArchive = mergeCustodyArchives(backupCustodyArchive);
+      seed.deletedArchive = mergeDeletedArchives(backupDeletedArchive);
       localStorage.setItem(INIT_KEY, '1');
       localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
       return seed;
@@ -956,6 +1676,14 @@ function loadStateFromStorage(): AppState {
       backupAccountsArchive
     );
     const mergedLeaveArchive = mergeLeaveArchives(parsed.leaveArchive, backupLeaveArchive);
+    const mergedCustodyArchive = mergeCustodyArchives(
+      parsed.custodyArchive,
+      backupCustodyArchive
+    );
+    const mergedDeletedArchive = mergeDeletedArchives(
+      parsed.deletedArchive,
+      backupDeletedArchive
+    );
     return {
       rooms: Array.isArray(parsed.rooms) ? parsed.rooms : [],
       companies: Array.isArray(parsed.companies) ? parsed.companies : [],
@@ -969,10 +1697,17 @@ function loadStateFromStorage(): AppState {
       finalSettlement: normalizeFinalSettlement(parsed.finalSettlement),
       employeeProfile: normalizeEmployeeProfile(parsed.employeeProfile),
       disbursementApproval: normalizeDisbursementApproval(parsed.disbursementApproval),
+      workerTermination: normalizeWorkerTermination(parsed.workerTermination),
+      fingerprintDeclaration: normalizeFingerprintDeclaration(parsed.fingerprintDeclaration),
       custodyReceipt: normalizeCustodyReceipt(parsed.custodyReceipt),
       managerArchive: mergedArchive,
       accountsArchive: mergedAccountsArchive,
       leaveArchive: mergedLeaveArchive,
+      custodyArchive: mergedCustodyArchive,
+      deletedArchive: mergedDeletedArchive,
+      certificates: normalizeCertificates(parsed.certificates),
+      templateImages: normalizeTemplateImages(parsed.templateImages),
+      templateHistory: normalizeTemplateHistory(parsed.templateHistory),
       settings: {
         operatorName: parsed.settings?.operatorName?.trim() || 'ali',
       },
@@ -982,6 +1717,8 @@ function loadStateFromStorage(): AppState {
     fallback.managerArchive = mergeManagerArchives(backupArchive);
     fallback.accountsArchive = mergeAccountsArchives(backupAccountsArchive);
     fallback.leaveArchive = mergeLeaveArchives(backupLeaveArchive);
+    fallback.custodyArchive = mergeCustodyArchives(backupCustodyArchive);
+    fallback.deletedArchive = mergeDeletedArchives(backupDeletedArchive);
     return fallback;
   }
 }
@@ -1011,11 +1748,33 @@ function loadHistoryFromStorage(): UndoEntry[] {
 function persistStoreToStorage(current: AppState, history: UndoEntry[]) {
   try {
     localStorage.setItem(INIT_KEY, '1');
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, MAX_HISTORY)));
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
+    } catch {
+      const compact: AppState = {
+        ...current,
+        templateHistory: (current.templateHistory || []).slice(0, 8),
+      };
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
+      } catch {
+        // Fallback if localStorage quota is tight with multiple large images
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({ ...compact, templateHistory: [] })
+        );
+      }
+    }
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, MAX_HISTORY)));
+    } catch {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, 5)));
+    }
     saveBackupArchive(current.managerArchive);
     saveBackupAccountsArchive(current.accountsArchive);
     saveBackupLeaveArchive(current.leaveArchive);
+    saveBackupCustodyArchive(current.custodyArchive || []);
+    saveBackupDeletedArchive(current.deletedArchive || []);
   } catch (err) {
     console.error('Failed to persist state:', err);
   }
@@ -1086,6 +1845,16 @@ function mergeOfflineWorkspace(serverState: AppState, localState: AppState): App
     localState.leaveArchive,
     loadBackupLeaveArchive()
   );
+  const mergedCustodyArchive = mergeCustodyArchives(
+    serverState.custodyArchive,
+    localState.custodyArchive,
+    loadBackupCustodyArchive()
+  );
+  const mergedDeletedArchive = mergeDeletedArchives(
+    serverState.deletedArchive,
+    localState.deletedArchive,
+    loadBackupDeletedArchive()
+  );
 
   return {
     rooms: Array.from(roomByNum.values()),
@@ -1100,10 +1869,26 @@ function mergeOfflineWorkspace(serverState: AppState, localState: AppState): App
     finalSettlement: normalizeFinalSettlement(localState.finalSettlement),
     employeeProfile: normalizeEmployeeProfile(localState.employeeProfile),
     disbursementApproval: normalizeDisbursementApproval(localState.disbursementApproval),
+    workerTermination: normalizeWorkerTermination(localState.workerTermination),
+    fingerprintDeclaration: normalizeFingerprintDeclaration(localState.fingerprintDeclaration),
     custodyReceipt: normalizeCustodyReceipt(localState.custodyReceipt),
     managerArchive: mergedArchive,
     accountsArchive: mergedAccountsArchive,
     leaveArchive: mergedLeaveArchive,
+    custodyArchive: mergedCustodyArchive,
+    deletedArchive: mergedDeletedArchive,
+    certificates:
+      localState.certificates !== undefined
+        ? normalizeCertificates(localState.certificates)
+        : normalizeCertificates(serverState.certificates),
+    templateImages: {
+      ...normalizeTemplateImages(serverState.templateImages),
+      ...normalizeTemplateImages(localState.templateImages),
+    },
+    templateHistory:
+      (localState.templateHistory || []).length > 0
+        ? normalizeTemplateHistory(localState.templateHistory)
+        : normalizeTemplateHistory(serverState.templateHistory),
     settings: localState.settings,
   };
 }
@@ -1322,14 +2107,36 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
           )
         : serverLeaveArchive;
 
+      const serverCustodyArchive = normalizeCustodyArchive(serverState.custodyArchive);
+      const preservedCustodyArchive = isInitial
+        ? mergeCustodyArchives(
+            serverCustodyArchive,
+            storeRef.current.current.custodyArchive,
+            loadBackupCustodyArchive()
+          )
+        : serverCustodyArchive;
+
+      const serverDeletedArchive = normalizeDeletedArchive(serverState.deletedArchive);
+      const preservedDeletedArchive = isInitial
+        ? mergeDeletedArchives(
+            serverDeletedArchive,
+            storeRef.current.current.deletedArchive,
+            loadBackupDeletedArchive()
+          )
+        : serverDeletedArchive;
+
       const serverArchiveIds = new Set(serverArchiveList.map((r) => r.id));
       const serverAccIds = new Set(serverAccountsArchive.map((r) => r.id));
       const serverLeaveIds = new Set(serverLeaveArchive.map((r) => r.id));
+      const serverCustodyIds = new Set(serverCustodyArchive.map((r) => r.id));
+      const serverDeletedIds = new Set(serverDeletedArchive.map((r) => r.id));
       const localHadExtraArchive =
         isInitial &&
         (preservedArchive.some((r) => !serverArchiveIds.has(r.id)) ||
           preservedAccountsArchive.some((r) => !serverAccIds.has(r.id)) ||
-          preservedLeaveArchive.some((r) => !serverLeaveIds.has(r.id)));
+          preservedLeaveArchive.some((r) => !serverLeaveIds.has(r.id)) ||
+          preservedCustodyArchive.some((r) => !serverCustodyIds.has(r.id)) ||
+          preservedDeletedArchive.some((r) => !serverDeletedIds.has(r.id)));
 
       isRemoteApplyRef.current = true;
       const normalizedState: AppState = {
@@ -1345,10 +2152,17 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
         finalSettlement: normalizeFinalSettlement(serverState.finalSettlement),
         employeeProfile: normalizeEmployeeProfile(serverState.employeeProfile),
         disbursementApproval: normalizeDisbursementApproval(serverState.disbursementApproval),
+        workerTermination: normalizeWorkerTermination(serverState.workerTermination),
+        fingerprintDeclaration: normalizeFingerprintDeclaration(serverState.fingerprintDeclaration),
         custodyReceipt: normalizeCustodyReceipt(serverState.custodyReceipt),
         managerArchive: preservedArchive,
         accountsArchive: preservedAccountsArchive,
         leaveArchive: preservedLeaveArchive,
+        custodyArchive: preservedCustodyArchive,
+        deletedArchive: preservedDeletedArchive,
+        certificates: normalizeCertificates(serverState.certificates),
+        templateImages: normalizeTemplateImages(serverState.templateImages),
+        templateHistory: normalizeTemplateHistory(serverState.templateHistory),
         settings: {
           operatorName: serverState.settings?.operatorName?.trim() || 'ali',
         },
@@ -1500,6 +2314,9 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
     normalizeLeaveArchive(target.snapshot.leaveArchive).forEach((r) =>
       clearDeletedIdByKey(LEAVE_ARCHIVE_DELETED_KEY, r.id)
     );
+    normalizeCustodyArchive(target.snapshot.custodyArchive).forEach((r) =>
+      clearDeletedIdByKey(CUSTODY_ARCHIVE_DELETED_KEY, r.id)
+    );
     setDeletedManagerRecords((prevDeleted) => {
       const next = prevDeleted.filter((item) => !restoredIds.has(item.id));
       saveDeletedManagerRecords(next);
@@ -1514,9 +2331,17 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       return {
         current: {
           ...entry.snapshot,
+          accounts: normalizeAccountsSheet(entry.snapshot.accounts),
           disbursementApproval: normalizeDisbursementApproval(entry.snapshot.disbursementApproval),
+          workerTermination: normalizeWorkerTermination(entry.snapshot.workerTermination),
+          fingerprintDeclaration: normalizeFingerprintDeclaration(entry.snapshot.fingerprintDeclaration),
           accountsArchive: normalizeAccountsArchive(entry.snapshot.accountsArchive),
           leaveArchive: normalizeLeaveArchive(entry.snapshot.leaveArchive),
+          custodyArchive: normalizeCustodyArchive(entry.snapshot.custodyArchive),
+          deletedArchive: normalizeDeletedArchive(entry.snapshot.deletedArchive),
+          certificates: normalizeCertificates(entry.snapshot.certificates),
+          templateImages: normalizeTemplateImages(entry.snapshot.templateImages),
+          templateHistory: normalizeTemplateHistory(entry.snapshot.templateHistory),
         },
         history: prev.history.slice(targetIdx + 1),
       };
@@ -1735,11 +2560,33 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
     setStore((prev) => {
       const target = prev.current.rooms.find((r) => r.id === roomId);
       if (!target) return prev;
+      const relatedComp = target.companyId
+        ? prev.current.companies.find((c) => c.id === target.companyId)
+        : undefined;
+      const statusLabel =
+        target.status === 'distributed'
+          ? relatedComp
+            ? `موزعة: ${relatedComp.name}`
+            : 'موزعة'
+          : target.status === 'available'
+            ? 'متاحة'
+            : 'غير متاحة';
+      const deletedItem = makeDeletedTableItem(
+        `حذف الغرفة ${target.number}`,
+        `النوع: ${target.type} · الحالة: ${statusLabel}`,
+        {
+          kind: 'room',
+          rooms: [target],
+          companies: relatedComp ? [relatedComp] : [],
+        },
+        'حذف غرفة'
+      );
       return {
         history: pushUndo(prev.history, `حذف الغرفة ${target.number}`, prev.current),
         current: {
           ...prev.current,
           rooms: prev.current.rooms.filter((r) => r.id !== roomId),
+          deletedArchive: appendDeletedArchiveItem(prev.current.deletedArchive, deletedItem),
         },
       };
     });
@@ -1884,10 +2731,24 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
     const now = Date.now();
     setStore((prev) => {
       const target = prev.current.companies.find((c) => c.id === companyId);
+      if (!target) return prev;
+      const compRooms = prev.current.rooms.filter(
+        (r) => r.status === 'distributed' && r.companyId === companyId
+      );
+      const deletedItem = makeDeletedTableItem(
+        `حذف شركة "${target.name}"`,
+        `عدد الغرف المرتبطة: ${compRooms.length}`,
+        {
+          kind: 'company',
+          companies: [target],
+          rooms: compRooms,
+        },
+        'حذف شركة'
+      );
       return {
         history: pushUndo(
           prev.history,
-          `حذف "${target?.name || 'شركة'}" وإرجاع غرفها للمتاح`,
+          `حذف "${target.name}" وإرجاع غرفها للمتاح`,
           prev.current
         ),
         current: {
@@ -1898,6 +2759,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
               ? { ...r, status: 'available', companyId: undefined, updatedAt: now }
               : r
           ),
+          deletedArchive: appendDeletedArchiveItem(prev.current.deletedArchive, deletedItem),
         },
       };
     });
@@ -1906,10 +2768,24 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
   const deleteCompanyPermanently = useCallback((companyId: string) => {
     setStore((prev) => {
       const target = prev.current.companies.find((c) => c.id === companyId);
+      if (!target) return prev;
+      const compRooms = prev.current.rooms.filter(
+        (r) => r.status === 'distributed' && r.companyId === companyId
+      );
+      const deletedItem = makeDeletedTableItem(
+        `حذف نهائي لشركة "${target.name}"`,
+        `عدد الغرف المحذوفة معها: ${compRooms.length}`,
+        {
+          kind: 'company',
+          companies: [target],
+          rooms: compRooms,
+        },
+        'حذف نهائي لشركة'
+      );
       return {
         history: pushUndo(
           prev.history,
-          `حذف نهائي لشركة "${target?.name || 'شركة'}"`,
+          `حذف نهائي لشركة "${target.name}"`,
           prev.current
         ),
         current: {
@@ -1918,6 +2794,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
           rooms: prev.current.rooms.filter(
             (r) => !(r.status === 'distributed' && r.companyId === companyId)
           ),
+          deletedArchive: appendDeletedArchiveItem(prev.current.deletedArchive, deletedItem),
         },
       };
     });
@@ -1926,16 +2803,43 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
   const clearTable = useCallback((target: 'available' | 'departed' | string) => {
     setStore((prev) => {
       if (target === 'available') {
+        const affected = prev.current.rooms.filter((r) => r.status === 'available');
+        const nextDeleted =
+          affected.length > 0
+            ? appendDeletedArchiveItem(
+                prev.current.deletedArchive,
+                makeDeletedTableItem(
+                  'إفراغ جدول الغرف المتاحة',
+                  `عدد الغرف: ${affected.length}`,
+                  { kind: 'rooms_batch', rooms: affected },
+                  'إفراغ جدول المتاح'
+                )
+              )
+            : prev.current.deletedArchive;
         return {
           history: pushUndo(prev.history, 'إفراغ جدول الغرف المتاحة', prev.current),
           current: {
             ...prev.current,
             rooms: prev.current.rooms.filter((r) => r.status !== 'available'),
+            deletedArchive: nextDeleted,
           },
         };
       }
       if (target === 'departed') {
         const now = Date.now();
+        const affected = prev.current.rooms.filter((r) => r.status === 'departed' || r.hasKey);
+        const nextDeleted =
+          affected.length > 0
+            ? appendDeletedArchiveItem(
+                prev.current.deletedArchive,
+                makeDeletedTableItem(
+                  'إفراغ جدول الغرف غير المتاحة',
+                  `عدد الغرف: ${affected.length}`,
+                  { kind: 'rooms_batch', rooms: affected },
+                  'إفراغ جدول غير المتاح'
+                )
+              )
+            : prev.current.deletedArchive;
         return {
           history: pushUndo(prev.history, 'إفراغ جدول الغرف غير المتاحة', prev.current),
           current: {
@@ -1943,11 +2847,31 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
             rooms: prev.current.rooms
               .filter((r) => r.status !== 'departed')
               .map((r) => (r.hasKey ? { ...r, hasKey: false, updatedAt: now } : r)),
+            deletedArchive: nextDeleted,
           },
         };
       }
-      const compName =
-        prev.current.companies.find((c) => c.id === target)?.name || 'الشركة';
+      const compObj = prev.current.companies.find((c) => c.id === target);
+      const compName = compObj?.name || 'الشركة';
+      const affected = prev.current.rooms.filter(
+        (r) => r.status === 'distributed' && r.companyId === target
+      );
+      const nextDeleted =
+        affected.length > 0
+          ? appendDeletedArchiveItem(
+              prev.current.deletedArchive,
+              makeDeletedTableItem(
+                `إفراغ جدول "${compName}"`,
+                `عدد الغرف: ${affected.length}`,
+                {
+                  kind: 'rooms_batch',
+                  rooms: affected,
+                  companies: compObj ? [compObj] : [],
+                },
+                'إفراغ جدول شركة'
+              )
+            )
+          : prev.current.deletedArchive;
       const now = Date.now();
       return {
         history: pushUndo(prev.history, `إفراغ جدول "${compName}"`, prev.current),
@@ -1958,6 +2882,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
               ? { ...r, status: 'available', companyId: undefined, updatedAt: now }
               : r
           ),
+          deletedArchive: nextDeleted,
         },
       };
     });
@@ -1965,52 +2890,123 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
 
   const resetDistributions = useCallback(() => {
     const now = Date.now();
-    setStore((prev) => ({
-      history: pushUndo(prev.history, 'مسح التوزيعات', prev.current),
-      current: {
-        ...prev.current,
-        companies: [],
-        rooms: prev.current.rooms.map((r) =>
-          r.status === 'distributed'
-            ? { ...r, status: 'available', companyId: undefined, updatedAt: now }
-            : r
-        ),
-      },
-    }));
+    setStore((prev) => {
+      const distRooms = prev.current.rooms.filter((r) => r.status === 'distributed');
+      const hasAny = prev.current.companies.length > 0 || distRooms.length > 0;
+      const nextDeleted = hasAny
+        ? appendDeletedArchiveItem(
+            prev.current.deletedArchive,
+            makeDeletedTableItem(
+              'مسح التوزيعات والشركات',
+              `الشركات: ${prev.current.companies.length} · الغرف الموزعة: ${distRooms.length}`,
+              {
+                kind: 'rooms_batch',
+                rooms: distRooms,
+                companies: prev.current.companies,
+              },
+              'إعادة تعيين التوزيعات'
+            )
+          )
+        : prev.current.deletedArchive;
+      return {
+        history: pushUndo(prev.history, 'مسح التوزيعات', prev.current),
+        current: {
+          ...prev.current,
+          companies: [],
+          rooms: prev.current.rooms.map((r) =>
+            r.status === 'distributed'
+              ? { ...r, status: 'available', companyId: undefined, updatedAt: now }
+              : r
+          ),
+          deletedArchive: nextDeleted,
+        },
+      };
+    });
   }, []);
 
   const resetAvailable = useCallback(() => {
-    setStore((prev) => ({
-      history: pushUndo(prev.history, 'مسح الغرف المتاحة', prev.current),
-      current: {
-        ...prev.current,
-        rooms: prev.current.rooms.filter((r) => r.status !== 'available'),
-      },
-    }));
+    setStore((prev) => {
+      const affected = prev.current.rooms.filter((r) => r.status === 'available');
+      const nextDeleted =
+        affected.length > 0
+          ? appendDeletedArchiveItem(
+              prev.current.deletedArchive,
+              makeDeletedTableItem(
+                'مسح الغرف المتاحة',
+                `عدد الغرف: ${affected.length}`,
+                { kind: 'rooms_batch', rooms: affected },
+                'مسح المتاح'
+              )
+            )
+          : prev.current.deletedArchive;
+      return {
+        history: pushUndo(prev.history, 'مسح الغرف المتاحة', prev.current),
+        current: {
+          ...prev.current,
+          rooms: prev.current.rooms.filter((r) => r.status !== 'available'),
+          deletedArchive: nextDeleted,
+        },
+      };
+    });
   }, []);
 
   const resetDeparted = useCallback(() => {
     const now = Date.now();
-    setStore((prev) => ({
-      history: pushUndo(prev.history, 'مسح الغرف غير المتاحة', prev.current),
-      current: {
-        ...prev.current,
-        rooms: prev.current.rooms
-          .filter((r) => r.status !== 'departed')
-          .map((r) => (r.hasKey ? { ...r, hasKey: false, updatedAt: now } : r)),
-      },
-    }));
+    setStore((prev) => {
+      const affected = prev.current.rooms.filter((r) => r.status === 'departed' || r.hasKey);
+      const nextDeleted =
+        affected.length > 0
+          ? appendDeletedArchiveItem(
+              prev.current.deletedArchive,
+              makeDeletedTableItem(
+                'مسح الغرف غير المتاحة',
+                `عدد الغرف: ${affected.length}`,
+                { kind: 'rooms_batch', rooms: affected },
+                'مسح غير المتاح'
+              )
+            )
+          : prev.current.deletedArchive;
+      return {
+        history: pushUndo(prev.history, 'مسح الغرف غير المتاحة', prev.current),
+        current: {
+          ...prev.current,
+          rooms: prev.current.rooms
+            .filter((r) => r.status !== 'departed')
+            .map((r) => (r.hasKey ? { ...r, hasKey: false, updatedAt: now } : r)),
+          deletedArchive: nextDeleted,
+        },
+      };
+    });
   }, []);
 
   const resetAll = useCallback(() => {
-    setStore((prev) => ({
-      history: pushUndo(prev.history, 'حذف الغرف والتوزيع فقط', prev.current),
-      current: {
-        ...prev.current,
-        rooms: [],
-        companies: [],
-      },
-    }));
+    setStore((prev) => {
+      const hasAny = prev.current.rooms.length > 0 || prev.current.companies.length > 0;
+      const nextDeleted = hasAny
+        ? appendDeletedArchiveItem(
+            prev.current.deletedArchive,
+            makeDeletedTableItem(
+              'حذف الغرف والتوزيعات بالكامل',
+              `الغرف: ${prev.current.rooms.length} · الشركات: ${prev.current.companies.length}`,
+              {
+                kind: 'rooms_batch',
+                rooms: prev.current.rooms,
+                companies: prev.current.companies,
+              },
+              'إعادة تعيين شامل'
+            )
+          )
+        : prev.current.deletedArchive;
+      return {
+        history: pushUndo(prev.history, 'حذف الغرف والتوزيع فقط', prev.current),
+        current: {
+          ...prev.current,
+          rooms: [],
+          companies: [],
+          deletedArchive: nextDeleted,
+        },
+      };
+    });
   }, []);
 
   const setAccountsRiyalCount = useCallback((denom: AccountsRiyalDenom, count: number) => {
@@ -2059,6 +3055,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
         Pick<
           AccountsSheetData,
           | 'date'
+          | 'riyalCounts'
           | 'dollarRate'
           | 'sebalAlmasy'
           | 'sebal'
@@ -2066,19 +3063,25 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
           | 'insurance'
           | 'accounts'
           | 'signature'
+          | 'linkedHotel'
+          | 'hotelRiyalBreakdowns'
         >
       >
     ) => {
       setStore((prev) => {
         const currentAcc = normalizeAccountsSheet(prev.current.accounts);
+        const mergedRaw: AccountsSheetData = {
+          ...currentAcc,
+          ...patch,
+          riyalCounts: patch.riyalCounts
+            ? { ...currentAcc.riyalCounts, ...patch.riyalCounts }
+            : currentAcc.riyalCounts,
+        };
         return {
           ...prev,
           current: {
             ...prev.current,
-            accounts: {
-              ...currentAcc,
-              ...patch,
-            },
+            accounts: normalizeAccountsSheet(mergedRaw),
           },
         };
       });
@@ -2087,13 +3090,36 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
   );
 
   const clearAccountsSheet = useCallback(() => {
-    setStore((prev) => ({
-      history: pushUndo(prev.history, 'مسح جدول الحسابات بالكامل', prev.current),
-      current: {
-        ...prev.current,
-        accounts: createEmptyAccountsSheet(),
-      },
-    }));
+    setStore((prev) => {
+      const snap = normalizeAccountsSheet(prev.current.accounts);
+      let nextDeleted = prev.current.deletedArchive;
+      if (hasAccountsContent(snap)) {
+        const now = Date.now();
+        const cloned: AccountsSheetData = {
+          ...snap,
+          riyalCounts: { ...snap.riyalCounts },
+          dollarCounts: { ...snap.dollarCounts },
+        };
+        const meta = buildAccountsRecordMeta(now, cloned, cloned.signature.trim() || undefined);
+        const rec: AccountsSavedRecord = {
+          id: generateId('acc_clr'),
+          ...meta,
+          accounts: cloned,
+        };
+        nextDeleted = appendDeletedArchiveItem(
+          nextDeleted,
+          makeDeletedAccountsItem(rec, 'مسح جدول جرد الخزنة')
+        );
+      }
+      return {
+        history: pushUndo(prev.history, 'مسح جدول الحسابات بالكامل', prev.current),
+        current: {
+          ...prev.current,
+          accounts: createEmptyAccountsSheet(),
+          deletedArchive: nextDeleted,
+        },
+      };
+    });
   }, []);
 
   const updateLeaveRequest = useCallback((patch: Partial<LeaveRequestData>) => {
@@ -2123,13 +3149,31 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
   }, []);
 
   const clearLeaveRequest = useCallback(() => {
-    setStore((prev) => ({
-      history: pushUndo(prev.history, 'مسح نموذج طلب الإجازة', prev.current),
-      current: {
-        ...prev.current,
-        leaveRequest: createEmptyLeaveRequest(),
-      },
-    }));
+    setStore((prev) => {
+      const snap = normalizeLeaveRequest(prev.current.leaveRequest);
+      let nextDeleted = prev.current.deletedArchive;
+      if (hasLeaveContent(snap)) {
+        const now = Date.now();
+        const meta = buildLeaveRecordMeta(now, snap);
+        const rec: LeaveSavedRecord = {
+          id: generateId('leave_clr'),
+          ...meta,
+          leaveRequest: snap,
+        };
+        nextDeleted = appendDeletedArchiveItem(
+          nextDeleted,
+          makeDeletedLeaveItem(rec, 'مسح نموذج طلب الإجازة')
+        );
+      }
+      return {
+        history: pushUndo(prev.history, 'مسح نموذج طلب الإجازة', prev.current),
+        current: {
+          ...prev.current,
+          leaveRequest: createEmptyLeaveRequest(),
+          deletedArchive: nextDeleted,
+        },
+      };
+    });
   }, []);
 
   const updatePurchaseOrder = useCallback((patch: Partial<PurchaseOrderData>) => {
@@ -2189,13 +3233,35 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
   }, []);
 
   const clearPurchaseOrder = useCallback(() => {
-    setStore((prev) => ({
-      history: pushUndo(prev.history, 'مسح طلب الشراء بالكامل', prev.current),
-      current: {
-        ...prev.current,
-        purchaseOrder: createEmptyPurchaseOrder(),
-      },
-    }));
+    setStore((prev) => {
+      const snap = normalizePurchaseOrder(prev.current.purchaseOrder);
+      let nextDeleted = prev.current.deletedArchive;
+      if (hasPurchaseContent(snap)) {
+        const now = Date.now();
+        const cloned: PurchaseOrderData = {
+          ...snap,
+          rows: snap.rows.map((r) => ({ ...r })),
+        };
+        const meta = buildManagerRecordMeta('purchase', now, { purchaseOrder: cloned });
+        const rec: ManagerSavedRecord = {
+          id: generateId('mgr_clr_po'),
+          ...meta,
+          purchaseOrder: cloned,
+        };
+        nextDeleted = appendDeletedArchiveItem(
+          nextDeleted,
+          makeDeletedManagerItem(rec, 'مسح طلب الشراء')
+        );
+      }
+      return {
+        history: pushUndo(prev.history, 'مسح طلب الشراء بالكامل', prev.current),
+        current: {
+          ...prev.current,
+          purchaseOrder: createEmptyPurchaseOrder(),
+          deletedArchive: nextDeleted,
+        },
+      };
+    });
   }, []);
 
   const updateWorkCommencement = useCallback(
@@ -2218,13 +3284,31 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
   );
 
   const clearWorkCommencement = useCallback(() => {
-    setStore((prev) => ({
-      history: pushUndo(prev.history, 'مسح إقرار مباشرة العمل بالكامل', prev.current),
-      current: {
-        ...prev.current,
-        workCommencement: createEmptyWorkCommencement(),
-      },
-    }));
+    setStore((prev) => {
+      const snap = normalizeWorkCommencement(prev.current.workCommencement);
+      let nextDeleted = prev.current.deletedArchive;
+      if (hasWorkCommencementContent(snap)) {
+        const now = Date.now();
+        const meta = buildManagerRecordMeta('commencement', now, { workCommencement: snap });
+        const rec: ManagerSavedRecord = {
+          id: generateId('mgr_clr_wc'),
+          ...meta,
+          workCommencement: snap,
+        };
+        nextDeleted = appendDeletedArchiveItem(
+          nextDeleted,
+          makeDeletedManagerItem(rec, 'مسح إقرار مباشرة العمل')
+        );
+      }
+      return {
+        history: pushUndo(prev.history, 'مسح إقرار مباشرة العمل بالكامل', prev.current),
+        current: {
+          ...prev.current,
+          workCommencement: createEmptyWorkCommencement(),
+          deletedArchive: nextDeleted,
+        },
+      };
+    });
   }, []);
 
   const updateWorkCompletion = useCallback((patch: Partial<WorkCompletionData>) => {
@@ -2244,13 +3328,31 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
   }, []);
 
   const clearWorkCompletion = useCallback(() => {
-    setStore((prev) => ({
-      history: pushUndo(prev.history, 'مسح نموذج انجاز عمل بالكامل', prev.current),
-      current: {
-        ...prev.current,
-        workCompletion: createEmptyWorkCompletion(),
-      },
-    }));
+    setStore((prev) => {
+      const snap = normalizeWorkCompletion(prev.current.workCompletion);
+      let nextDeleted = prev.current.deletedArchive;
+      if (hasWorkCompletionContent(snap)) {
+        const now = Date.now();
+        const meta = buildManagerRecordMeta('completion', now, { workCompletion: snap });
+        const rec: ManagerSavedRecord = {
+          id: generateId('mgr_clr_wp'),
+          ...meta,
+          workCompletion: snap,
+        };
+        nextDeleted = appendDeletedArchiveItem(
+          nextDeleted,
+          makeDeletedManagerItem(rec, 'مسح نموذج إنجاز عمل')
+        );
+      }
+      return {
+        history: pushUndo(prev.history, 'مسح نموذج انجاز عمل بالكامل', prev.current),
+        current: {
+          ...prev.current,
+          workCompletion: createEmptyWorkCompletion(),
+          deletedArchive: nextDeleted,
+        },
+      };
+    });
   }, []);
 
   const updateSalaryDeduction = useCallback((patch: Partial<SalaryDeductionData>) => {
@@ -2270,13 +3372,31 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
   }, []);
 
   const clearSalaryDeduction = useCallback(() => {
-    setStore((prev) => ({
-      history: pushUndo(prev.history, 'مسح إشعار خصم راتب بالكامل', prev.current),
-      current: {
-        ...prev.current,
-        salaryDeduction: createEmptySalaryDeduction(),
-      },
-    }));
+    setStore((prev) => {
+      const snap = normalizeSalaryDeduction(prev.current.salaryDeduction);
+      let nextDeleted = prev.current.deletedArchive;
+      if (hasSalaryDeductionContent(snap)) {
+        const now = Date.now();
+        const meta = buildManagerRecordMeta('deduction', now, { salaryDeduction: snap });
+        const rec: ManagerSavedRecord = {
+          id: generateId('mgr_clr_sd'),
+          ...meta,
+          salaryDeduction: snap,
+        };
+        nextDeleted = appendDeletedArchiveItem(
+          nextDeleted,
+          makeDeletedManagerItem(rec, 'مسح إشعار خصم راتب')
+        );
+      }
+      return {
+        history: pushUndo(prev.history, 'مسح إشعار خصم راتب بالكامل', prev.current),
+        current: {
+          ...prev.current,
+          salaryDeduction: createEmptySalaryDeduction(),
+          deletedArchive: nextDeleted,
+        },
+      };
+    });
   }, []);
 
   const updateFinalSettlement = useCallback((patch: Partial<FinalSettlementData>) => {
@@ -2296,13 +3416,31 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
   }, []);
 
   const clearFinalSettlement = useCallback(() => {
-    setStore((prev) => ({
-      history: pushUndo(prev.history, 'مسح إشعار مخالصة نهائية بالكامل', prev.current),
-      current: {
-        ...prev.current,
-        finalSettlement: createEmptyFinalSettlement(),
-      },
-    }));
+    setStore((prev) => {
+      const snap = normalizeFinalSettlement(prev.current.finalSettlement);
+      let nextDeleted = prev.current.deletedArchive;
+      if (hasFinalSettlementContent(snap)) {
+        const now = Date.now();
+        const meta = buildManagerRecordMeta('settlement', now, { finalSettlement: snap });
+        const rec: ManagerSavedRecord = {
+          id: generateId('mgr_clr_fs'),
+          ...meta,
+          finalSettlement: snap,
+        };
+        nextDeleted = appendDeletedArchiveItem(
+          nextDeleted,
+          makeDeletedManagerItem(rec, 'مسح إشعار مخالصة نهائية')
+        );
+      }
+      return {
+        history: pushUndo(prev.history, 'مسح إشعار مخالصة نهائية بالكامل', prev.current),
+        current: {
+          ...prev.current,
+          finalSettlement: createEmptyFinalSettlement(),
+          deletedArchive: nextDeleted,
+        },
+      };
+    });
   }, []);
 
   const updateEmployeeProfile = useCallback((patch: Partial<EmployeeProfileData>) => {
@@ -2322,13 +3460,31 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
   }, []);
 
   const clearEmployeeProfile = useCallback(() => {
-    setStore((prev) => ({
-      history: pushUndo(prev.history, 'مسح نموذج تعريف بالموظف بالكامل', prev.current),
-      current: {
-        ...prev.current,
-        employeeProfile: createEmptyEmployeeProfile(),
-      },
-    }));
+    setStore((prev) => {
+      const snap = normalizeEmployeeProfile(prev.current.employeeProfile);
+      let nextDeleted = prev.current.deletedArchive;
+      if (hasEmployeeProfileContent(snap)) {
+        const now = Date.now();
+        const meta = buildManagerRecordMeta('profile', now, { employeeProfile: snap });
+        const rec: ManagerSavedRecord = {
+          id: generateId('mgr_clr_ep'),
+          ...meta,
+          employeeProfile: snap,
+        };
+        nextDeleted = appendDeletedArchiveItem(
+          nextDeleted,
+          makeDeletedManagerItem(rec, 'مسح نموذج تعريف بالموظف')
+        );
+      }
+      return {
+        history: pushUndo(prev.history, 'مسح نموذج تعريف بالموظف بالكامل', prev.current),
+        current: {
+          ...prev.current,
+          employeeProfile: createEmptyEmployeeProfile(),
+          deletedArchive: nextDeleted,
+        },
+      };
+    });
   }, []);
 
   const updateDisbursementApproval = useCallback((patch: Partial<DisbursementApprovalData>) => {
@@ -2348,13 +3504,122 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
   }, []);
 
   const clearDisbursementApproval = useCallback(() => {
-    setStore((prev) => ({
-      history: pushUndo(prev.history, 'مسح نموذج تعميد بالصرف بالكامل', prev.current),
-      current: {
-        ...prev.current,
-        disbursementApproval: createEmptyDisbursementApproval(),
-      },
-    }));
+    setStore((prev) => {
+      const snap = normalizeDisbursementApproval(prev.current.disbursementApproval);
+      let nextDeleted = prev.current.deletedArchive;
+      if (hasDisbursementContent(snap)) {
+        const now = Date.now();
+        const meta = buildManagerRecordMeta('disbursement', now, { disbursementApproval: snap });
+        const rec: ManagerSavedRecord = {
+          id: generateId('mgr_clr_da'),
+          ...meta,
+          disbursementApproval: snap,
+        };
+        nextDeleted = appendDeletedArchiveItem(
+          nextDeleted,
+          makeDeletedManagerItem(rec, 'مسح نموذج تعميد بالصرف')
+        );
+      }
+      return {
+        history: pushUndo(prev.history, 'مسح نموذج تعميد بالصرف بالكامل', prev.current),
+        current: {
+          ...prev.current,
+          disbursementApproval: createEmptyDisbursementApproval(),
+          deletedArchive: nextDeleted,
+        },
+      };
+    });
+  }, []);
+
+  const updateWorkerTermination = useCallback((patch: Partial<WorkerTerminationData>) => {
+    setStore((prev) => {
+      const currentWt = normalizeWorkerTermination(prev.current.workerTermination);
+      return {
+        ...prev,
+        current: {
+          ...prev.current,
+          workerTermination: {
+            ...currentWt,
+            ...patch,
+          },
+        },
+      };
+    });
+  }, []);
+
+  const clearWorkerTermination = useCallback(() => {
+    setStore((prev) => {
+      const snap = normalizeWorkerTermination(prev.current.workerTermination);
+      let nextDeleted = prev.current.deletedArchive;
+      if (hasWorkerTerminationContent(snap)) {
+        const now = Date.now();
+        const meta = buildManagerRecordMeta('termination', now, { workerTermination: snap });
+        const rec: ManagerSavedRecord = {
+          id: generateId('mgr_clr_wt'),
+          ...meta,
+          workerTermination: snap,
+        };
+        nextDeleted = appendDeletedArchiveItem(
+          nextDeleted,
+          makeDeletedManagerItem(rec, 'مسح إشعار إنهاء خدمات عامل')
+        );
+      }
+      return {
+        history: pushUndo(prev.history, 'مسح إشعار إنهاء خدمات عامل بالكامل', prev.current),
+        current: {
+          ...prev.current,
+          workerTermination: createEmptyWorkerTermination(),
+          deletedArchive: nextDeleted,
+        },
+      };
+    });
+  }, []);
+
+  const updateFingerprintDeclaration = useCallback(
+    (patch: Partial<FingerprintDeclarationData>) => {
+      setStore((prev) => {
+        const currentFp = normalizeFingerprintDeclaration(prev.current.fingerprintDeclaration);
+        return {
+          ...prev,
+          current: {
+            ...prev.current,
+            fingerprintDeclaration: {
+              ...currentFp,
+              ...patch,
+            },
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const clearFingerprintDeclaration = useCallback(() => {
+    setStore((prev) => {
+      const snap = normalizeFingerprintDeclaration(prev.current.fingerprintDeclaration);
+      let nextDeleted = prev.current.deletedArchive;
+      if (hasFingerprintDeclarationContent(snap)) {
+        const now = Date.now();
+        const meta = buildManagerRecordMeta('fingerprint', now, { fingerprintDeclaration: snap });
+        const rec: ManagerSavedRecord = {
+          id: generateId('mgr_clr_fp'),
+          ...meta,
+          fingerprintDeclaration: snap,
+        };
+        nextDeleted = appendDeletedArchiveItem(
+          nextDeleted,
+          makeDeletedManagerItem(rec, 'مسح نموذج إقرار إضافة بصمة')
+        );
+      }
+      return {
+        history: pushUndo(prev.history, 'مسح نموذج إقرار إضافة بصمة بالكامل', prev.current),
+        current: {
+          ...prev.current,
+          fingerprintDeclaration: createEmptyFingerprintDeclaration(),
+          deletedArchive: nextDeleted,
+        },
+      };
+    });
   }, []);
 
   const updateCustodyReceipt = useCallback((patch: Partial<CustodyReceiptData>) => {
@@ -2414,13 +3679,32 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
   }, []);
 
   const clearCustodyReceipt = useCallback(() => {
-    setStore((prev) => ({
-      history: pushUndo(prev.history, 'مسح نموذج استلام عهدة بالكامل', prev.current),
-      current: {
-        ...prev.current,
-        custodyReceipt: createEmptyCustodyReceipt(),
-      },
-    }));
+    setStore((prev) => {
+      const snap = normalizeCustodyReceipt(prev.current.custodyReceipt);
+      let nextDeleted = prev.current.deletedArchive;
+      if (hasCustodyContent(snap)) {
+        const filledCount = snap.rows.filter(
+          (r) => r.itemDetails.trim() || r.quantity.trim() || r.value.trim()
+        ).length;
+        nextDeleted = appendDeletedArchiveItem(
+          nextDeleted,
+          makeDeletedTableItem(
+            'نموذج استلام عهدة محذوف',
+            `المستلم: ${snap.receiverName || '—'} · البنود: ${filledCount}`,
+            { kind: 'custody', custodyReceipt: snap },
+            'مسح استلام عهدة'
+          )
+        );
+      }
+      return {
+        history: pushUndo(prev.history, 'مسح نموذج استلام عهدة بالكامل', prev.current),
+        current: {
+          ...prev.current,
+          custodyReceipt: createEmptyCustodyReceipt(),
+          deletedArchive: nextDeleted,
+        },
+      };
+    });
   }, []);
 
   const saveManagerRecord = useCallback(
@@ -2488,6 +3772,24 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
           id: generateId('mgr_da'),
           ...meta,
           disbursementApproval: cloned,
+        };
+      } else if (folder === 'termination') {
+        const cloned = normalizeWorkerTermination(current.workerTermination);
+        const meta = buildManagerRecordMeta('termination', now, { workerTermination: cloned });
+        newRecord = {
+          id: generateId('mgr_wt'),
+          ...meta,
+          workerTermination: cloned,
+        };
+      } else if (folder === 'fingerprint') {
+        const cloned = normalizeFingerprintDeclaration(current.fingerprintDeclaration);
+        const meta = buildManagerRecordMeta('fingerprint', now, {
+          fingerprintDeclaration: cloned,
+        });
+        newRecord = {
+          id: generateId('mgr_fp'),
+          ...meta,
+          fingerprintDeclaration: cloned,
         };
       }
 
@@ -2599,6 +3901,24 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
           },
         };
       }
+      if (target.folder === 'termination' && target.workerTermination) {
+        return {
+          ...prev,
+          current: {
+            ...prev.current,
+            workerTermination: normalizeWorkerTermination(target.workerTermination),
+          },
+        };
+      }
+      if (target.folder === 'fingerprint' && target.fingerprintDeclaration) {
+        return {
+          ...prev,
+          current: {
+            ...prev.current,
+            fingerprintDeclaration: normalizeFingerprintDeclaration(target.fingerprintDeclaration),
+          },
+        };
+      }
       return prev;
     });
 
@@ -2633,6 +3953,10 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       const nextCurrent: AppState = {
         ...storeRef.current.current,
         managerArchive: currentList.filter((item) => item.id !== recordId),
+        deletedArchive: appendDeletedArchiveItem(
+          storeRef.current.current.deletedArchive,
+          makeDeletedManagerItem(target, 'أرشيف خاص المدير')
+        ),
       };
       const nextStore = {
         history: nextHistory,
@@ -2705,22 +4029,23 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
     saveDeletedManagerRecords([]);
   }, []);
 
-  const saveAccountsRecord = useCallback((): AccountsSavedRecord | null => {
-    const current = storeRef.current.current;
-    const now = Date.now();
-    const snapshot = normalizeAccountsSheet(current.accounts);
-    const cloned: AccountsSheetData = {
-      ...snapshot,
-      riyalCounts: { ...snapshot.riyalCounts },
-      dollarCounts: { ...snapshot.dollarCounts },
-    };
-    const meta = buildAccountsRecordMeta(now, cloned);
-    const newRecord: AccountsSavedRecord = {
-      id: generateId('acc'),
-      ...meta,
-      accounts: cloned,
-    };
-    clearDeletedIdByKey(ACCOUNTS_ARCHIVE_DELETED_KEY, newRecord.id);
+  const saveAccountsRecord = useCallback(
+    (savedBy?: string): AccountsSavedRecord | null => {
+      const current = storeRef.current.current;
+      const now = Date.now();
+      const snapshot = normalizeAccountsSheet(current.accounts);
+      const cloned: AccountsSheetData = {
+        ...snapshot,
+        riyalCounts: { ...snapshot.riyalCounts },
+        dollarCounts: { ...snapshot.dollarCounts },
+      };
+      const meta = buildAccountsRecordMeta(now, cloned, savedBy);
+      const newRecord: AccountsSavedRecord = {
+        id: generateId('acc'),
+        ...meta,
+        accounts: cloned,
+      };
+      clearDeletedIdByKey(ACCOUNTS_ARCHIVE_DELETED_KEY, newRecord.id);
 
     const nextArchive = [
       newRecord,
@@ -2786,6 +4111,10 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       const nextCurrent: AppState = {
         ...storeRef.current.current,
         accountsArchive: currentList.filter((item) => item.id !== recordId),
+        deletedArchive: appendDeletedArchiveItem(
+          storeRef.current.current.deletedArchive,
+          makeDeletedAccountsItem(target, 'أرشيف الخزنة')
+        ),
       };
       const nextStore = {
         history: nextHistory,
@@ -2873,6 +4202,109 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       const nextCurrent: AppState = {
         ...storeRef.current.current,
         leaveArchive: currentList.filter((item) => item.id !== recordId),
+        deletedArchive: appendDeletedArchiveItem(
+          storeRef.current.current.deletedArchive,
+          makeDeletedLeaveItem(target, 'أرشيف طلبات الإجازة')
+        ),
+      };
+      const nextStore = {
+        history: nextHistory,
+        current: nextCurrent,
+      };
+      storeRef.current = nextStore;
+      persistStoreToStorage(nextCurrent, nextHistory);
+      setStore(nextStore);
+      if (isAuthenticated && !isGuest) {
+        markDirtySync(true);
+        void pushWorkspaceToServer(nextCurrent, nextHistory);
+      }
+    },
+    [isAuthenticated, isGuest, pushWorkspaceToServer]
+  );
+
+  const saveCustodyRecord = useCallback((): CustodySavedRecord | null => {
+    const current = storeRef.current.current;
+    const now = Date.now();
+    const snapshot = normalizeCustodyReceipt(current.custodyReceipt);
+    const cloned: CustodyReceiptData = {
+      ...snapshot,
+      rows: snapshot.rows.map((r) => ({ ...r })),
+    };
+    const meta = buildCustodyRecordMeta(now, cloned);
+    const newRecord: CustodySavedRecord = {
+      id: generateId('cust'),
+      ...meta,
+      custodyReceipt: cloned,
+    };
+    clearDeletedIdByKey(CUSTODY_ARCHIVE_DELETED_KEY, newRecord.id);
+
+    const nextArchive = [
+      newRecord,
+      ...normalizeCustodyArchive(storeRef.current.current.custodyArchive),
+    ].slice(0, 500);
+    const nextCurrent: AppState = {
+      ...storeRef.current.current,
+      custodyArchive: nextArchive,
+    };
+    const nextStore = {
+      ...storeRef.current,
+      current: nextCurrent,
+    };
+    storeRef.current = nextStore;
+    persistStoreToStorage(nextCurrent, nextStore.history);
+    setStore(nextStore);
+    if (isAuthenticated && !isGuest) {
+      markDirtySync(true);
+      void pushWorkspaceToServer(nextCurrent, nextStore.history);
+    }
+    return newRecord;
+  }, [isAuthenticated, isGuest, pushWorkspaceToServer]);
+
+  const loadCustodyRecord = useCallback((recordId: string): CustodySavedRecord | null => {
+    const existing = normalizeCustodyArchive(storeRef.current.current.custodyArchive).find(
+      (item) => item.id === recordId
+    );
+    if (!existing) return null;
+
+    setStore((prev) => {
+      const target = normalizeCustodyArchive(prev.current.custodyArchive).find(
+        (item) => item.id === recordId
+      );
+      if (!target) return prev;
+      const restored = normalizeCustodyReceipt(target.custodyReceipt);
+      return {
+        ...prev,
+        current: {
+          ...prev.current,
+          custodyReceipt: {
+            ...restored,
+            rows: restored.rows.map((r) => ({ ...r })),
+          },
+        },
+      };
+    });
+    return existing;
+  }, []);
+
+  const deleteCustodyRecord = useCallback(
+    (recordId: string) => {
+      const currentList = normalizeCustodyArchive(storeRef.current.current.custodyArchive);
+      const target = currentList.find((item) => item.id === recordId);
+      if (!target) return;
+
+      recordDeletedIdByKey(CUSTODY_ARCHIVE_DELETED_KEY, recordId);
+      const nextHistory = pushUndo(
+        storeRef.current.history,
+        `حذف نموذج استلام عهدة: ${target.receiverName}`,
+        storeRef.current.current
+      );
+      const nextCurrent: AppState = {
+        ...storeRef.current.current,
+        custodyArchive: currentList.filter((item) => item.id !== recordId),
+        deletedArchive: appendDeletedArchiveItem(
+          storeRef.current.current.deletedArchive,
+          makeDeletedCustodyItem(target, 'أرشيف استلام العهدة')
+        ),
       };
       const nextStore = {
         history: nextHistory,
@@ -2902,6 +4334,446 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
     }));
   }, []);
 
+  const restoreDeletedArchiveItem = useCallback(
+    (itemId: string): DeletedArchiveItem | null => {
+      const currentDeleted = normalizeDeletedArchive(storeRef.current.current.deletedArchive);
+      const target = currentDeleted.find((item) => item.id === itemId);
+      if (!target) return null;
+
+      recordDeletedIdByKey(DELETED_ARCHIVE_PURGED_KEY, itemId);
+      const nextCurrent: AppState = {
+        ...storeRef.current.current,
+        deletedArchive: currentDeleted.filter((item) => item.id !== itemId),
+      };
+
+      if (target.folder === 'accounts' && target.accountsRecord) {
+        const rec = target.accountsRecord;
+        clearDeletedIdByKey(ACCOUNTS_ARCHIVE_DELETED_KEY, rec.id);
+        nextCurrent.accountsArchive = [
+          rec,
+          ...normalizeAccountsArchive(nextCurrent.accountsArchive).filter((r) => r.id !== rec.id),
+        ]
+          .sort((a, b) => b.savedAt - a.savedAt)
+          .slice(0, 500);
+        if (rec.id.startsWith('acc_clr_')) {
+          nextCurrent.accounts = normalizeAccountsSheet(rec.accounts);
+        }
+      } else if (target.folder === 'manager' && target.managerRecord) {
+        const rec = target.managerRecord;
+        clearDeletedArchiveId(rec.id);
+        setDeletedManagerRecords((prevDeleted) => {
+          const next = prevDeleted.filter((m) => m.id !== rec.id);
+          saveDeletedManagerRecords(next);
+          return next;
+        });
+        nextCurrent.managerArchive = [
+          rec,
+          ...normalizeManagerArchive(nextCurrent.managerArchive).filter((r) => r.id !== rec.id),
+        ]
+          .sort((a, b) => b.savedAt - a.savedAt)
+          .slice(0, 500);
+        if (rec.id.startsWith('mgr_clr_')) {
+          if (rec.folder === 'purchase' && rec.purchaseOrder) {
+            nextCurrent.purchaseOrder = normalizePurchaseOrder(rec.purchaseOrder);
+          } else if (rec.folder === 'commencement' && rec.workCommencement) {
+            nextCurrent.workCommencement = normalizeWorkCommencement(rec.workCommencement);
+          } else if (rec.folder === 'completion' && rec.workCompletion) {
+            nextCurrent.workCompletion = normalizeWorkCompletion(rec.workCompletion);
+          } else if (rec.folder === 'deduction' && rec.salaryDeduction) {
+            nextCurrent.salaryDeduction = normalizeSalaryDeduction(rec.salaryDeduction);
+          } else if (rec.folder === 'settlement' && rec.finalSettlement) {
+            nextCurrent.finalSettlement = normalizeFinalSettlement(rec.finalSettlement);
+          } else if (rec.folder === 'profile' && rec.employeeProfile) {
+            nextCurrent.employeeProfile = normalizeEmployeeProfile(rec.employeeProfile);
+          } else if (rec.folder === 'disbursement' && rec.disbursementApproval) {
+            nextCurrent.disbursementApproval = normalizeDisbursementApproval(
+              rec.disbursementApproval
+            );
+          } else if (rec.folder === 'termination' && rec.workerTermination) {
+            nextCurrent.workerTermination = normalizeWorkerTermination(rec.workerTermination);
+          } else if (rec.folder === 'fingerprint' && rec.fingerprintDeclaration) {
+            nextCurrent.fingerprintDeclaration = normalizeFingerprintDeclaration(
+              rec.fingerprintDeclaration
+            );
+          }
+        }
+      } else if (target.folder === 'leave' && target.leaveRecord) {
+        const rec = target.leaveRecord;
+        clearDeletedIdByKey(LEAVE_ARCHIVE_DELETED_KEY, rec.id);
+        nextCurrent.leaveArchive = [
+          rec,
+          ...normalizeLeaveArchive(nextCurrent.leaveArchive).filter((r) => r.id !== rec.id),
+        ]
+          .sort((a, b) => b.savedAt - a.savedAt)
+          .slice(0, 500);
+        if (rec.id.startsWith('leave_clr_')) {
+          nextCurrent.leaveRequest = normalizeLeaveRequest(rec.leaveRequest);
+        }
+      } else if (target.folder === 'tables' && target.tableSnapshot) {
+        const ts = target.tableSnapshot;
+        if (ts.kind === 'custody') {
+          if (ts.custodyRecord) {
+            const cRec = ts.custodyRecord;
+            clearDeletedIdByKey(CUSTODY_ARCHIVE_DELETED_KEY, cRec.id);
+            nextCurrent.custodyArchive = [
+              cRec,
+              ...normalizeCustodyArchive(nextCurrent.custodyArchive).filter(
+                (r) => r.id !== cRec.id
+              ),
+            ]
+              .sort((a, b) => b.savedAt - a.savedAt)
+              .slice(0, 500);
+          } else if (ts.custodyReceipt) {
+            nextCurrent.custodyReceipt = normalizeCustodyReceipt(ts.custodyReceipt);
+          }
+        }
+        if (Array.isArray(ts.companies) && ts.companies.length > 0) {
+          const existingCompIds = new Set(nextCurrent.companies.map((c) => c.id));
+          const toAdd = ts.companies.filter((c) => !existingCompIds.has(c.id));
+          nextCurrent.companies = [...nextCurrent.companies, ...toAdd];
+        }
+        if (Array.isArray(ts.rooms) && ts.rooms.length > 0) {
+          const now = Date.now();
+          const byId = new Map(nextCurrent.rooms.map((r) => [r.id, r]));
+          const byNum = new Map(nextCurrent.rooms.map((r) => [r.number.toUpperCase(), r]));
+          const restoredCompanyIds = new Set(nextCurrent.companies.map((c) => c.id));
+          for (const snapRoom of ts.rooms) {
+            const safeCompanyId =
+              snapRoom.status === 'distributed' &&
+              snapRoom.companyId &&
+              restoredCompanyIds.has(snapRoom.companyId)
+                ? snapRoom.companyId
+                : undefined;
+            const safeStatus: RoomStatus =
+              snapRoom.status === 'distributed' && !safeCompanyId ? 'available' : snapRoom.status;
+            const existing =
+              byId.get(snapRoom.id) || byNum.get(snapRoom.number.toUpperCase());
+            if (existing) {
+              const updated: RoomItem = {
+                ...existing,
+                status: safeStatus,
+                companyId: safeCompanyId,
+                hasKey: Boolean(snapRoom.hasKey),
+                updatedAt: now,
+              };
+              byId.set(existing.id, updated);
+              byNum.set(existing.number.toUpperCase(), updated);
+            } else {
+              const added: RoomItem = {
+                ...snapRoom,
+                status: safeStatus,
+                companyId: safeCompanyId,
+                updatedAt: now,
+              };
+              byId.set(added.id, added);
+              byNum.set(added.number.toUpperCase(), added);
+            }
+          }
+          nextCurrent.rooms = Array.from(byId.values());
+        }
+      }
+
+      const nextStore = {
+        ...storeRef.current,
+        current: nextCurrent,
+      };
+      storeRef.current = nextStore;
+      persistStoreToStorage(nextCurrent, nextStore.history);
+      setStore(nextStore);
+      if (isAuthenticated && !isGuest) {
+        markDirtySync(true);
+        void pushWorkspaceToServer(nextCurrent, nextStore.history);
+      }
+      return target;
+    },
+    [isAuthenticated, isGuest, pushWorkspaceToServer]
+  );
+
+  const purgeDeletedArchiveItem = useCallback(
+    (itemId: string) => {
+      recordDeletedIdByKey(DELETED_ARCHIVE_PURGED_KEY, itemId);
+      const currentDeleted = normalizeDeletedArchive(storeRef.current.current.deletedArchive);
+      const nextCurrent: AppState = {
+        ...storeRef.current.current,
+        deletedArchive: currentDeleted.filter((item) => item.id !== itemId),
+      };
+      const nextStore = {
+        ...storeRef.current,
+        current: nextCurrent,
+      };
+      storeRef.current = nextStore;
+      persistStoreToStorage(nextCurrent, nextStore.history);
+      setStore(nextStore);
+      if (isAuthenticated && !isGuest) {
+        markDirtySync(true);
+        void pushWorkspaceToServer(nextCurrent, nextStore.history);
+      }
+    },
+    [isAuthenticated, isGuest, pushWorkspaceToServer]
+  );
+
+  const clearDeletedArchive = useCallback(
+    (folder?: DeletedArchiveFolder) => {
+      const currentDeleted = normalizeDeletedArchive(storeRef.current.current.deletedArchive);
+      const remaining: DeletedArchiveItem[] = [];
+      for (const item of currentDeleted) {
+        if (!folder || item.folder === folder) {
+          recordDeletedIdByKey(DELETED_ARCHIVE_PURGED_KEY, item.id);
+        } else {
+          remaining.push(item);
+        }
+      }
+      const nextCurrent: AppState = {
+        ...storeRef.current.current,
+        deletedArchive: remaining,
+      };
+      const nextStore = {
+        ...storeRef.current,
+        current: nextCurrent,
+      };
+      storeRef.current = nextStore;
+      persistStoreToStorage(nextCurrent, nextStore.history);
+      setStore(nextStore);
+      if (isAuthenticated && !isGuest) {
+        markDirtySync(true);
+        void pushWorkspaceToServer(nextCurrent, nextStore.history);
+      }
+    },
+    [isAuthenticated, isGuest, pushWorkspaceToServer]
+  );
+
+  const setTemplateImage = useCallback(
+    (templateKey: string, templateLabel: string, imageUrl: string) => {
+      const cleanKey = templateKey.trim().slice(0, 120);
+      if (!cleanKey) return;
+      const safeNewUrl = imageUrl ? sanitizeSafeTemplateImageUrl(imageUrl) : '';
+      if (imageUrl && !safeNewUrl) return;
+
+      const currentImages = normalizeTemplateImages(storeRef.current.current.templateImages);
+      const prevUrl = currentImages[cleanKey] || '';
+      if (prevUrl === safeNewUrl) return;
+
+      const nextImages = { ...currentImages };
+      if (safeNewUrl) {
+        nextImages[cleanKey] = safeNewUrl;
+      } else {
+        delete nextImages[cleanKey];
+      }
+
+      const now = Date.now();
+      const dt = formatSavedDateTime(now);
+      const label =
+        templateLabel.trim() ||
+        getTemplateDisplayLabel(cleanKey, storeRef.current.current.certificates);
+
+      const historyEntry: TemplateChangeEntry = {
+        id: generateId('tpl_chg'),
+        templateKey: cleanKey,
+        templateLabel: label,
+        previousImageUrl: prevUrl,
+        newImageUrl: safeNewUrl,
+        changedAt: now,
+        changedDateStr: dt.dateStr,
+        changedTimeStr: dt.timeStr,
+      };
+
+      const nextHistoryLog = [
+        historyEntry,
+        ...normalizeTemplateHistory(storeRef.current.current.templateHistory),
+      ].slice(0, 40);
+
+      const nextCurrent: AppState = {
+        ...storeRef.current.current,
+        templateImages: nextImages,
+        templateHistory: nextHistoryLog,
+      };
+      const nextStore = {
+        ...storeRef.current,
+        current: nextCurrent,
+      };
+      storeRef.current = nextStore;
+      persistStoreToStorage(nextCurrent, nextStore.history);
+      setStore(nextStore);
+      if (isAuthenticated && !isGuest) {
+        markDirtySync(true);
+        void pushWorkspaceToServer(nextCurrent, nextStore.history);
+      }
+    },
+    [isAuthenticated, isGuest, pushWorkspaceToServer]
+  );
+
+  const applyTemplateHistoryEntry = useCallback(
+    (entryId: string, mode: 'previous' | 'new'): TemplateChangeEntry | null => {
+      const list = normalizeTemplateHistory(storeRef.current.current.templateHistory);
+      const entry = list.find((h) => h.id === entryId);
+      if (!entry) return null;
+
+      const targetImage = mode === 'previous' ? entry.previousImageUrl : entry.newImageUrl;
+      const currentImages = normalizeTemplateImages(storeRef.current.current.templateImages);
+      const existingUrl = currentImages[entry.templateKey] || '';
+      if (existingUrl === targetImage) return entry;
+
+      const nextImages = { ...currentImages };
+      if (targetImage) {
+        nextImages[entry.templateKey] = targetImage;
+      } else {
+        delete nextImages[entry.templateKey];
+      }
+
+      const now = Date.now();
+      const dt = formatSavedDateTime(now);
+      const reversalEntry: TemplateChangeEntry = {
+        id: generateId('tpl_chg'),
+        templateKey: entry.templateKey,
+        templateLabel: entry.templateLabel,
+        previousImageUrl: existingUrl,
+        newImageUrl: targetImage,
+        changedAt: now,
+        changedDateStr: dt.dateStr,
+        changedTimeStr: dt.timeStr,
+      };
+
+      const nextCurrent: AppState = {
+        ...storeRef.current.current,
+        templateImages: nextImages,
+        templateHistory: [reversalEntry, ...list].slice(0, 40),
+      };
+      const nextStore = {
+        ...storeRef.current,
+        current: nextCurrent,
+      };
+      storeRef.current = nextStore;
+      persistStoreToStorage(nextCurrent, nextStore.history);
+      setStore(nextStore);
+      if (isAuthenticated && !isGuest) {
+        markDirtySync(true);
+        void pushWorkspaceToServer(nextCurrent, nextStore.history);
+      }
+      return entry;
+    },
+    [isAuthenticated, isGuest, pushWorkspaceToServer]
+  );
+
+  const deleteTemplateHistoryEntry = useCallback(
+    (entryId: string) => {
+      const nextHistoryLog = normalizeTemplateHistory(
+        storeRef.current.current.templateHistory
+      ).filter((h) => h.id !== entryId);
+      const nextCurrent: AppState = {
+        ...storeRef.current.current,
+        templateHistory: nextHistoryLog,
+      };
+      const nextStore = {
+        ...storeRef.current,
+        current: nextCurrent,
+      };
+      storeRef.current = nextStore;
+      persistStoreToStorage(nextCurrent, nextStore.history);
+      setStore(nextStore);
+      if (isAuthenticated && !isGuest) {
+        markDirtySync(true);
+        void pushWorkspaceToServer(nextCurrent, nextStore.history);
+      }
+    },
+    [isAuthenticated, isGuest, pushWorkspaceToServer]
+  );
+
+  const clearTemplateHistory = useCallback(() => {
+    const nextCurrent: AppState = {
+      ...storeRef.current.current,
+      templateHistory: [],
+    };
+    const nextStore = {
+      ...storeRef.current,
+      current: nextCurrent,
+    };
+    storeRef.current = nextStore;
+    persistStoreToStorage(nextCurrent, nextStore.history);
+    setStore(nextStore);
+    if (isAuthenticated && !isGuest) {
+      markDirtySync(true);
+      void pushWorkspaceToServer(nextCurrent, nextStore.history);
+    }
+  }, [isAuthenticated, isGuest, pushWorkspaceToServer]);
+
+  const addCertificatePermit = useCallback(
+    (title: string): CertificatePermitItem | null => {
+      const cleanTitle = title.trim().slice(0, 120);
+      if (!cleanTitle) return null;
+      const existingList = normalizeCertificates(storeRef.current.current.certificates);
+      const item: CertificatePermitItem = {
+        id: generateId('cert'),
+        title: cleanTitle,
+      };
+      const nextCurrent: AppState = {
+        ...storeRef.current.current,
+        certificates: [...existingList, item].slice(0, 60),
+      };
+      const nextStore = {
+        ...storeRef.current,
+        current: nextCurrent,
+      };
+      storeRef.current = nextStore;
+      persistStoreToStorage(nextCurrent, nextStore.history);
+      setStore(nextStore);
+      if (isAuthenticated && !isGuest) {
+        markDirtySync(true);
+        void pushWorkspaceToServer(nextCurrent, nextStore.history);
+      }
+      return item;
+    },
+    [isAuthenticated, isGuest, pushWorkspaceToServer]
+  );
+
+  const renameCertificatePermit = useCallback(
+    (id: string, title: string) => {
+      const cleanTitle = title.trim().slice(0, 120);
+      if (!cleanTitle) return;
+      const existingList = normalizeCertificates(storeRef.current.current.certificates);
+      const nextCurrent: AppState = {
+        ...storeRef.current.current,
+        certificates: existingList.map((c) => (c.id === id ? { ...c, title: cleanTitle } : c)),
+      };
+      const nextStore = {
+        ...storeRef.current,
+        current: nextCurrent,
+      };
+      storeRef.current = nextStore;
+      persistStoreToStorage(nextCurrent, nextStore.history);
+      setStore(nextStore);
+      if (isAuthenticated && !isGuest) {
+        markDirtySync(true);
+        void pushWorkspaceToServer(nextCurrent, nextStore.history);
+      }
+    },
+    [isAuthenticated, isGuest, pushWorkspaceToServer]
+  );
+
+  const deleteCertificatePermit = useCallback(
+    (id: string) => {
+      const existingList = normalizeCertificates(storeRef.current.current.certificates);
+      const nextImages = { ...normalizeTemplateImages(storeRef.current.current.templateImages) };
+      delete nextImages[`cert:${id}`];
+      const nextCurrent: AppState = {
+        ...storeRef.current.current,
+        certificates: existingList.filter((c) => c.id !== id),
+        templateImages: nextImages,
+      };
+      const nextStore = {
+        ...storeRef.current,
+        current: nextCurrent,
+      };
+      storeRef.current = nextStore;
+      persistStoreToStorage(nextCurrent, nextStore.history);
+      setStore(nextStore);
+      if (isAuthenticated && !isGuest) {
+        markDirtySync(true);
+        void pushWorkspaceToServer(nextCurrent, nextStore.history);
+      }
+    },
+    [isAuthenticated, isGuest, pushWorkspaceToServer]
+  );
+
   const importJsonBackup = useCallback((rawJson: string): { ok: boolean; error?: string } => {
     try {
       const parsed = JSON.parse(rawJson) as Partial<AppState>;
@@ -2923,10 +4795,17 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
           finalSettlement: normalizeFinalSettlement(parsed.finalSettlement),
           employeeProfile: normalizeEmployeeProfile(parsed.employeeProfile),
           disbursementApproval: normalizeDisbursementApproval(parsed.disbursementApproval),
+          workerTermination: normalizeWorkerTermination(parsed.workerTermination),
+          fingerprintDeclaration: normalizeFingerprintDeclaration(parsed.fingerprintDeclaration),
           custodyReceipt: normalizeCustodyReceipt(parsed.custodyReceipt),
           managerArchive: normalizeManagerArchive(parsed.managerArchive),
           accountsArchive: normalizeAccountsArchive(parsed.accountsArchive),
           leaveArchive: normalizeLeaveArchive(parsed.leaveArchive),
+          custodyArchive: normalizeCustodyArchive(parsed.custodyArchive),
+          deletedArchive: normalizeDeletedArchive(parsed.deletedArchive),
+          certificates: normalizeCertificates(parsed.certificates),
+          templateImages: normalizeTemplateImages(parsed.templateImages),
+          templateHistory: normalizeTemplateHistory(parsed.templateHistory),
           settings: {
             operatorName: parsed.settings?.operatorName?.trim() || 'ali',
           },
@@ -2969,6 +4848,10 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
     clearEmployeeProfile,
     updateDisbursementApproval,
     clearDisbursementApproval,
+    updateWorkerTermination,
+    clearWorkerTermination,
+    updateFingerprintDeclaration,
+    clearFingerprintDeclaration,
     updateCustodyReceipt,
     updateCustodyReceiptRow,
     addCustodyReceiptRow,
@@ -2985,6 +4868,12 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
     saveLeaveRecord,
     loadLeaveRecord,
     deleteLeaveRecord,
+    saveCustodyRecord,
+    loadCustodyRecord,
+    deleteCustodyRecord,
+    restoreDeletedArchiveItem,
+    purgeDeletedArchiveItem,
+    clearDeletedArchive,
     addRooms,
     addBatchExtractedRooms,
     updateRoom,
@@ -3002,6 +4891,13 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
     resetDeparted,
     resetAll,
     setOperatorName,
+    setTemplateImage,
+    applyTemplateHistoryEntry,
+    deleteTemplateHistoryEntry,
+    clearTemplateHistory,
+    addCertificatePermit,
+    renameCertificatePermit,
+    deleteCertificatePermit,
     importJsonBackup,
   };
 }

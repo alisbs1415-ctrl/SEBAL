@@ -1,8 +1,12 @@
 import { useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   Download,
+  FileEdit,
+  Lock,
   LogOut,
   Moon,
+  RefreshCw,
   RotateCcw,
   Sun,
   Trash2,
@@ -25,6 +29,8 @@ interface SettingsTabProps {
   onResetAvailable: () => void;
   onResetDeparted: () => void;
   onResetAll: () => void;
+  onRequestOpenDeletedArchive?: () => void;
+  onRequestOpenTemplatesEditor?: () => void;
   onImportBackup: (rawJson: string) => { ok: boolean; error?: string };
   onNotify: (text: string, tone?: 'teal' | 'sky' | 'red' | 'amber') => void;
 }
@@ -42,12 +48,42 @@ export function SettingsTab({
   onResetAvailable,
   onResetDeparted,
   onResetAll,
+  onRequestOpenDeletedArchive,
+  onRequestOpenTemplatesEditor,
   onImportBackup,
   onNotify,
 }: SettingsTabProps) {
   const [pendingReset, setPendingReset] = useState<ResetActionId>(null);
+  const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
   const { isInstalled } = usePWAInstall();
+
+  const handleForceCheckUpdate = async () => {
+    if (isCheckingUpdate) return;
+    setIsCheckingUpdate(true);
+    try {
+      if ('serviceWorker' in navigator) {
+        const registrations = await navigator.serviceWorker.getRegistrations();
+        for (const reg of registrations) {
+          await reg.update().catch(() => {});
+          if (reg.waiting) {
+            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          }
+        }
+      }
+      if ('caches' in window) {
+        const cacheNames = await caches.keys();
+        await Promise.all(cacheNames.map((name) => caches.delete(name)));
+      }
+      onNotify('جاري تحديث التطبيق وجلب أحدث نسخة من الخادم...', 'teal');
+      window.setTimeout(() => {
+        window.location.reload();
+      }, 350);
+    } catch {
+      setIsCheckingUpdate(false);
+      onNotify('تعذر فحص التحديثات، حاول إعادة تحميل الصفحة.', 'amber');
+    }
+  };
 
   const stats = useMemo(() => {
     const distributed = state.rooms.filter((r) => r.status === 'distributed').length;
@@ -57,12 +93,20 @@ export function SettingsTab({
       (sum, d) => sum + d * (state.vault[d] || 0),
       0
     );
+    const deletedItems = state.deletedArchive || [];
     return {
       companies: state.companies.length,
       distributed,
       available,
       departed,
       vaultTotal,
+      deletedCount: deletedItems.length,
+      deletedByFolder: {
+        accounts: deletedItems.filter((i) => i.folder === 'accounts').length,
+        manager: deletedItems.filter((i) => i.folder === 'manager').length,
+        tables: deletedItems.filter((i) => i.folder === 'tables').length,
+        leave: deletedItems.filter((i) => i.folder === 'leave').length,
+      },
     };
   }, [state]);
 
@@ -233,6 +277,85 @@ export function SettingsTab({
         </div>
       </section>
 
+      {/* Master Deleted Archive (Protected by Manager PIN) */}
+      {onRequestOpenDeletedArchive && (
+        <section className="bg-[#121C1B] border border-amber-400/25 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <Archive className="w-5 h-5 text-amber-300 shrink-0" />
+              <h2 className="text-base sm:text-lg font-bold text-amber-300">
+                أرشيف جميع المحذوفات (الخزنة · خاص المدير · الجدول · الإجازات)
+              </h2>
+              {stats.deletedCount > 0 && (
+                <span className="font-mono-num min-w-[24px] h-5 px-1.5 rounded-full bg-red-600 text-white text-[11px] font-extrabold flex items-center justify-center">
+                  {stats.deletedCount}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-400">
+              يتم حفظ كل عنصر أو جدول أو نموذج يُحذف تلقائياً داخل مجلدات منظمة، والدخول محمي بنفس
+              الرقم السري لقسم خاص المدير.
+            </p>
+            <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-slate-300">
+              <span className="px-2 py-0.5 rounded-md bg-[#0B1211] border border-white/10">
+                الخزنة: {stats.deletedByFolder.accounts}
+              </span>
+              <span className="px-2 py-0.5 rounded-md bg-[#0B1211] border border-white/10">
+                خاص المدير: {stats.deletedByFolder.manager}
+              </span>
+              <span className="px-2 py-0.5 rounded-md bg-[#0B1211] border border-white/10">
+                الجدول والغرف: {stats.deletedByFolder.tables}
+              </span>
+              <span className="px-2 py-0.5 rounded-md bg-[#0B1211] border border-white/10">
+                طلبات الإجازة: {stats.deletedByFolder.leave}
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onRequestOpenDeletedArchive}
+            className="min-h-[46px] px-5 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/45 text-amber-200 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Lock className="w-4 h-4 text-amber-300 shrink-0" />
+            <span>فتح أرشيف المحذوفات</span>
+          </button>
+        </section>
+      )}
+
+      {/* Templates & Permits Editor (Protected by Templates PIN 3030) */}
+      {onRequestOpenTemplatesEditor && (
+        <section className="bg-[#121C1B] border border-[#4BB5A9]/30 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <FileEdit className="w-5 h-5 text-[#4BB5A9] shrink-0" />
+              <h2 className="text-base sm:text-lg font-bold text-[#4BB5A9]">
+                تعديلات على النماذج والتصاريح
+              </h2>
+              {Object.keys(state.templateImages || {}).length > 0 && (
+                <span className="font-mono-num min-w-[24px] h-5 px-1.5 rounded-full bg-teal-600 text-white text-[11px] font-extrabold flex items-center justify-center">
+                  {Object.keys(state.templateImages || {}).length}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-400">
+              تعديل نماذج خاص المدير، طلب إجازة، كروكي الفندق، نموذج استلام عهدة، والشهادات
+              والتصاريح برفع صورة أو ملف PDF مباشرة مع سجل حفظ التغيير لإرجاع النسخة القديمة، والدخول
+              محمي بنفس الرقم السري لقسم خاص المدير.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={onRequestOpenTemplatesEditor}
+            className="min-h-[46px] px-5 py-2.5 rounded-xl bg-teal-600/20 hover:bg-teal-600/35 border border-[#4BB5A9]/55 text-teal-200 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Lock className="w-4 h-4 text-[#4BB5A9] shrink-0" />
+            <span>فتح تعديلات النماذج والتصاريح</span>
+          </button>
+        </section>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
         {/* Backup, Install & Account */}
         <section className="bg-[#121C1B] border border-white/10 rounded-2xl p-5 space-y-4">
@@ -287,6 +410,15 @@ export function SettingsTab({
                 التطبيق مثبّت وجاهز للعمل من الشاشة الرئيسية بدون اتصال بالإنترنت.
               </div>
             )}
+            <button
+              type="button"
+              disabled={isCheckingUpdate}
+              onClick={() => void handleForceCheckUpdate()}
+              className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#0B1211] hover:bg-white/5 disabled:opacity-60 border border-white/15 text-xs font-bold text-sky-300 flex items-center justify-center gap-2 transition-colors"
+            >
+              <RefreshCw className={`w-4 h-4 shrink-0 ${isCheckingUpdate ? 'animate-spin' : ''}`} />
+              <span>{isCheckingUpdate ? 'جاري جلب أحدث نسخة...' : 'تحديث التطبيق وجلب آخر نسخة'}</span>
+            </button>
           </div>
 
           <div className="pt-3 border-t border-white/10 flex items-center justify-between gap-3">

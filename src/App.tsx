@@ -9,7 +9,9 @@ import { ManagerPinModal } from './components/ManagerPinModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { RoomActionModal } from './components/RoomActionModal';
 import { RoomsTab } from './components/RoomsTab';
+import { SettingsDeletedArchiveModal } from './components/SettingsDeletedArchiveModal';
 import { SettingsTab } from './components/SettingsTab';
+import { SettingsTemplatesModal } from './components/SettingsTemplatesModal';
 import { TablesTab } from './components/TablesTab';
 import { TopBar } from './components/TopBar';
 import { useAuth } from './hooks/useAuth';
@@ -22,7 +24,11 @@ import type {
   TabId,
   ToastMessage,
 } from './types/hotel';
-import { generateId, isRoomUnavailable } from './utils/roomHelpers';
+import {
+  createEmptyFingerprintDeclaration,
+  generateId,
+  isRoomUnavailable,
+} from './utils/roomHelpers';
 
 const ACTIVE_TAB_KEY = 'sebal_active_tab_v1';
 const THEME_STORAGE_KEY = 'sebal_theme_v1';
@@ -70,6 +76,10 @@ export default function App() {
     username,
     sessionToken,
     needsServerReauth,
+    vaultStaffNames,
+    fetchVaultStaffNames,
+    verifyManagerPin,
+    verifyVaultPassword,
     markServerAuthRequired,
     login,
     loginAsGuest,
@@ -105,6 +115,10 @@ export default function App() {
     clearEmployeeProfile,
     updateDisbursementApproval,
     clearDisbursementApproval,
+    updateWorkerTermination,
+    clearWorkerTermination,
+    updateFingerprintDeclaration,
+    clearFingerprintDeclaration,
     updateCustodyReceipt,
     updateCustodyReceiptRow,
     addCustodyReceiptRow,
@@ -121,6 +135,12 @@ export default function App() {
     saveLeaveRecord,
     loadLeaveRecord,
     deleteLeaveRecord,
+    saveCustodyRecord,
+    loadCustodyRecord,
+    deleteCustodyRecord,
+    restoreDeletedArchiveItem,
+    purgeDeletedArchiveItem,
+    clearDeletedArchive,
     addRooms,
     addBatchExtractedRooms,
     updateRoom,
@@ -137,6 +157,13 @@ export default function App() {
     resetAvailable,
     resetDeparted,
     resetAll,
+    setTemplateImage,
+    applyTemplateHistoryEntry,
+    deleteTemplateHistoryEntry,
+    clearTemplateHistory,
+    addCertificatePermit,
+    renameCertificatePermit,
+    deleteCertificatePermit,
     importJsonBackup,
   } = useHotelStore({
     isAuthenticated,
@@ -148,7 +175,11 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>(() => loadSavedTab());
   const [activeFinanceTab, setActiveFinanceTab] = useState<FinanceTab>('accounts');
   const [isManagerUnlocked, setIsManagerUnlocked] = useState(false);
-  const [managerPinModalOpen, setManagerPinModalOpen] = useState(false);
+  const [pinModalPurpose, setPinModalPurpose] = useState<
+    'manager_tab' | 'settings_deleted_archive' | 'settings_templates' | null
+  >(null);
+  const [settingsDeletedArchiveOpen, setSettingsDeletedArchiveOpen] = useState(false);
+  const [settingsTemplatesOpen, setSettingsTemplatesOpen] = useState(false);
   const [managerSubTab, setManagerSubTab] = useState<ManagerSubTab>('purchase');
   const [croquisMode, setCroquisMode] = useState<CroquisMode>('hajj');
   const [theme, setTheme] = useState<AppTheme>(() => loadSavedTheme());
@@ -160,7 +191,9 @@ export default function App() {
   useEffect(() => {
     if (!isAuthenticated) {
       setIsManagerUnlocked(false);
-      setManagerPinModalOpen(false);
+      setPinModalPurpose(null);
+      setSettingsDeletedArchiveOpen(false);
+      setSettingsTemplatesOpen(false);
       setActiveFinanceTab((prev) => (prev === 'manager' ? 'accounts' : prev));
     }
   }, [isAuthenticated]);
@@ -215,7 +248,7 @@ export default function App() {
   const handleSelectFinanceTab = useCallback(
     (tab: FinanceTab) => {
       if (tab === 'manager' && !isManagerUnlocked) {
-        setManagerPinModalOpen(true);
+        setPinModalPurpose('manager_tab');
         return;
       }
       setActiveFinanceTab(tab);
@@ -383,12 +416,18 @@ export default function App() {
               finalSettlement={state.finalSettlement}
               employeeProfile={state.employeeProfile}
               disbursementApproval={state.disbursementApproval}
+              workerTermination={state.workerTermination}
+              fingerprintDeclaration={
+                state.fingerprintDeclaration || createEmptyFingerprintDeclaration()
+              }
               custodyReceipt={state.custodyReceipt}
+              certificates={state.certificates || []}
+              templateImages={state.templateImages || {}}
               managerArchive={state.managerArchive}
               accountsArchive={state.accountsArchive}
               leaveArchive={state.leaveArchive}
+              custodyArchive={state.custodyArchive}
               deletedManagerRecords={deletedManagerRecords}
-              history={history}
               rooms={state.rooms}
               layoutMode={layoutMode}
               activeFinanceTab={activeFinanceTab}
@@ -396,7 +435,7 @@ export default function App() {
               isManagerUnlocked={isManagerUnlocked}
               managerSubTab={managerSubTab}
               onChangeManagerSubTab={setManagerSubTab}
-              onRequestManagerUnlock={() => setManagerPinModalOpen(true)}
+              onRequestManagerUnlock={() => setPinModalPurpose('manager_tab')}
               onLockManager={() => {
                 setIsManagerUnlocked(false);
                 setActiveFinanceTab('accounts');
@@ -406,6 +445,9 @@ export default function App() {
               onChangeCroquisMode={setCroquisMode}
               sessionToken={sessionToken}
               isGuest={isGuest}
+              vaultStaffNames={vaultStaffNames}
+              onRefreshVaultStaffNames={fetchVaultStaffNames}
+              onVerifyVaultPassword={verifyVaultPassword}
             onSetAccountsRiyalCount={(d, c) => {
               if (isGuest) {
                 notifyGuestBlocked();
@@ -560,6 +602,34 @@ export default function App() {
               }
               clearDisbursementApproval();
             }}
+            onUpdateWorkerTermination={(patch) => {
+              if (isGuest) {
+                notifyGuestBlocked();
+                return;
+              }
+              updateWorkerTermination(patch);
+            }}
+            onClearWorkerTermination={() => {
+              if (isGuest) {
+                notifyGuestBlocked();
+                return;
+              }
+              clearWorkerTermination();
+            }}
+            onUpdateFingerprintDeclaration={(patch) => {
+              if (isGuest) {
+                notifyGuestBlocked();
+                return;
+              }
+              updateFingerprintDeclaration(patch);
+            }}
+            onClearFingerprintDeclaration={() => {
+              if (isGuest) {
+                notifyGuestBlocked();
+                return;
+              }
+              clearFingerprintDeclaration();
+            }}
             onUpdateCustodyReceipt={(patch) => {
               if (isGuest) {
                 notifyGuestBlocked();
@@ -624,14 +694,12 @@ export default function App() {
               }
               clearDeletedManagerRecords();
             }}
-            onUndoHistoryEntry={(entryId) => handleUndoAction(entryId)}
-            onDeleteHistoryEntry={(entryId) => handleDeleteHistory(entryId)}
-            onSaveAccountsRecord={() => {
+            onSaveAccountsRecord={(savedBy) => {
               if (isGuest) {
                 notifyGuestBlocked();
                 return null;
               }
-              return saveAccountsRecord();
+              return saveAccountsRecord(savedBy);
             }}
             onLoadAccountsRecord={(id) => loadAccountsRecord(id)}
             onDeleteAccountsRecord={(id) => {
@@ -655,6 +723,21 @@ export default function App() {
                 return;
               }
               deleteLeaveRecord(id);
+            }}
+            onSaveCustodyRecord={() => {
+              if (isGuest) {
+                notifyGuestBlocked();
+                return null;
+              }
+              return saveCustodyRecord();
+            }}
+            onLoadCustodyRecord={(id) => loadCustodyRecord(id)}
+            onDeleteCustodyRecord={(id) => {
+              if (isGuest) {
+                notifyGuestBlocked();
+                return;
+              }
+              deleteCustodyRecord(id);
             }}
             onAddRooms={(nums, type, status) => {
               if (isGuest) {
@@ -806,6 +889,20 @@ export default function App() {
               }
               resetAll();
             }}
+            onRequestOpenDeletedArchive={() => {
+              if (isGuest) {
+                notifyGuestBlocked();
+                return;
+              }
+              setPinModalPurpose('settings_deleted_archive');
+            }}
+            onRequestOpenTemplatesEditor={() => {
+              if (isGuest) {
+                notifyGuestBlocked();
+                return;
+              }
+              setPinModalPurpose('settings_templates');
+            }}
             onImportBackup={(raw) => {
               if (isGuest) {
                 notifyGuestBlocked();
@@ -863,15 +960,131 @@ export default function App() {
       />
 
       <ManagerPinModal
-        isOpen={managerPinModalOpen}
+        isOpen={pinModalPurpose !== null}
+        title={
+          pinModalPurpose === 'settings_deleted_archive'
+            ? 'أرشيف جميع المحذوفات'
+            : pinModalPurpose === 'settings_templates'
+              ? 'تعديلات على النماذج والتصاريح'
+              : 'خاص المدير'
+        }
+        subtitle={
+          pinModalPurpose === 'settings_deleted_archive'
+            ? 'أدخل نفس كلمة سر خاص المدير للدخول إلى أرشيف المحذوفات'
+            : pinModalPurpose === 'settings_templates'
+              ? 'أدخل نفس كلمة سر خاص المدير للدخول إلى تعديلات النماذج والتصاريح'
+              : 'أدخل كلمة السر للدخول إلى طلب الشراء وإقرار مباشرة العمل'
+        }
+        onVerifyPin={verifyManagerPin}
         onSuccess={() => {
-          setIsManagerUnlocked(true);
-          setManagerPinModalOpen(false);
-          setActiveFinanceTab('manager');
-          setActiveTab('rooms');
-          notify('تم فتح قسم خاص المدير بنجاح.', 'teal');
+          const purpose = pinModalPurpose;
+          setPinModalPurpose(null);
+          if (purpose === 'settings_deleted_archive') {
+            setSettingsDeletedArchiveOpen(true);
+            notify('تم فتح أرشيف جميع المحذوفات بنجاح.', 'teal');
+          } else if (purpose === 'settings_templates') {
+            setSettingsTemplatesOpen(true);
+            notify('تم فتح قسم تعديلات على النماذج والتصاريح بنجاح.', 'teal');
+          } else {
+            setIsManagerUnlocked(true);
+            setActiveFinanceTab('manager');
+            setActiveTab('rooms');
+            notify('تم فتح قسم خاص المدير بنجاح.', 'teal');
+          }
         }}
-        onCancel={() => setManagerPinModalOpen(false)}
+        onCancel={() => setPinModalPurpose(null)}
+      />
+
+      <SettingsDeletedArchiveModal
+        isOpen={settingsDeletedArchiveOpen && !isGuest}
+        items={state.deletedArchive || []}
+        isGuest={isGuest}
+        onClose={() => setSettingsDeletedArchiveOpen(false)}
+        onRestoreItem={(itemId) => {
+          if (isGuest) {
+            notifyGuestBlocked();
+            return;
+          }
+          const restored = restoreDeletedArchiveItem(itemId);
+          if (restored) {
+            notify(`تمت استعادة "${restored.title}" بنجاح.`, 'teal');
+          }
+        }}
+        onPurgeItem={(itemId) => {
+          if (isGuest) {
+            notifyGuestBlocked();
+            return;
+          }
+          purgeDeletedArchiveItem(itemId);
+          notify('تم حذف العنصر نهائياً من أرشيف المحذوفات.', 'amber');
+        }}
+        onClearFolder={(folder) => {
+          if (isGuest) {
+            notifyGuestBlocked();
+            return;
+          }
+          clearDeletedArchive(folder);
+          notify('تم تفريغ أرشيف المحذوفات المحدد.', 'amber');
+        }}
+      />
+
+      <SettingsTemplatesModal
+        isOpen={settingsTemplatesOpen && !isGuest}
+        certificates={state.certificates || []}
+        templateImages={state.templateImages || {}}
+        templateHistory={state.templateHistory || []}
+        isGuest={isGuest}
+        onClose={() => setSettingsTemplatesOpen(false)}
+        onSetTemplateImage={(key, label, url) => {
+          if (isGuest) {
+            notifyGuestBlocked();
+            return;
+          }
+          setTemplateImage(key, label, url);
+        }}
+        onApplyHistoryEntry={(entryId, mode) => {
+          if (isGuest) {
+            notifyGuestBlocked();
+            return null;
+          }
+          return applyTemplateHistoryEntry(entryId, mode);
+        }}
+        onDeleteHistoryEntry={(entryId) => {
+          if (isGuest) {
+            notifyGuestBlocked();
+            return;
+          }
+          deleteTemplateHistoryEntry(entryId);
+        }}
+        onClearHistory={() => {
+          if (isGuest) {
+            notifyGuestBlocked();
+            return;
+          }
+          clearTemplateHistory();
+        }}
+        onAddCertificate={(title) => {
+          if (isGuest) {
+            notifyGuestBlocked();
+            return null;
+          }
+          return addCertificatePermit(title);
+        }}
+        onRenameCertificate={(id, title) => {
+          if (isGuest) {
+            notifyGuestBlocked();
+            return;
+          }
+          renameCertificatePermit(id, title);
+        }}
+        onDeleteCertificate={(id) => {
+          if (isGuest) {
+            notifyGuestBlocked();
+            return;
+          }
+          deleteCertificatePermit(id);
+        }}
+        onNotify={notify}
       />
       </div>
     </div>

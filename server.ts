@@ -11,6 +11,14 @@ import {
   getWorkspaceSnapshot,
   saveWorkspaceSnapshot,
 } from './server/workspaceStore.ts';
+import {
+  getVaultStaffNames,
+  verifyAppCredentials,
+  verifyManagerPinRemote,
+  verifyTemplatesPinRemote,
+  verifyVaultStaffPassword,
+  warmRemoteAuthConfig,
+} from './server/remotePasswords.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -37,27 +45,12 @@ function resolveSessionSecret(): string {
 const PORT = Number(process.env.PORT) || 3000;
 const SESSION_COOKIE_NAME = 'sebal_session';
 const SESSION_SECRET = resolveSessionSecret();
-const AUTH_SALT = 'sebal_auth_v1_salt';
-const DEFAULT_SCRYPT_HEX =
-  '6150b713739cacb1c17e9239f616e2e228cd71a6a54992c71556eee186076eac';
 
 function safeStringEqual(a: string, b: string): boolean {
   const bufA = Buffer.from(a, 'utf8');
   const bufB = Buffer.from(b, 'utf8');
   if (bufA.length !== bufB.length) return false;
   return crypto.timingSafeEqual(bufA, bufB);
-}
-
-function verifyCredentials(username: string, password: string): boolean {
-  const envUser = process.env.AUTH_USERNAME?.trim();
-  const envPass = process.env.AUTH_PASSWORD;
-  if (envUser && envPass) {
-    return safeStringEqual(username, envUser) && safeStringEqual(password, envPass);
-  }
-  const derivedHex = crypto
-    .scryptSync(`${username}:${password}`, AUTH_SALT, 32)
-    .toString('hex');
-  return safeStringEqual(derivedHex, DEFAULT_SCRYPT_HEX);
 }
 
 interface SessionPayload {
@@ -176,12 +169,13 @@ function clearSessionCookie(req: Request, res: Response) {
 }
 
 async function startServer() {
+  void warmRemoteAuthConfig();
   const app = express();
   app.set('trust proxy', 1);
 
   app.use(express.json({ limit: '25mb' }));
 
-  app.post('/api/auth/login', (req, res) => {
+  app.post('/api/auth/login', async (req, res) => {
     if (!isSafeMutationRequest(req)) {
       return res.status(403).json({ ok: false, error: 'طلب غير مصرح به.' });
     }
@@ -194,16 +188,25 @@ async function startServer() {
     const password = typeof body.password === 'string' ? body.password : '';
     const rememberMe = Boolean(body.rememberMe);
 
-    if (!username || !password || !verifyCredentials(username, password)) {
+    if (!username || !password) {
       return res.status(401).json({
         ok: false,
         error: 'اسم المستخدم أو كلمة المرور غير صحيحة — تم رفض الدخول.',
       });
     }
 
+    const verified = await verifyAppCredentials(username, password);
+    if (!verified.ok) {
+      return res.status(401).json({
+        ok: false,
+        error: 'اسم المستخدم أو كلمة المرور غير صحيحة — تم رفض الدخول.',
+      });
+    }
+
+    const canonicalUsername = verified.username || username;
     const ttlMs = rememberMe ? 1000 * 60 * 60 * 24 * 7 : 1000 * 60 * 60 * 12;
     const token = signSessionToken({
-      u: username,
+      u: canonicalUsername,
       r: 'admin',
       exp: Date.now() + ttlMs,
     });
@@ -211,9 +214,133 @@ async function startServer() {
 
     return res.json({
       ok: true,
-      username,
+      username: canonicalUsername,
       role: 'admin',
       sessionToken: token,
+    });
+  });
+
+  app.post('/api/auth/verify-manager', async (req, res) => {
+    if (!isSafeMutationRequest(req)) {
+      return res.status(403).json({ ok: false, error: 'طلب غير مصرح به.' });
+    }
+    const session = getAuthenticatedSession(req);
+    if (!session || session.r !== 'admin') {
+      return res.status(401).json({
+        ok: false,
+        error: 'انتهت الجلسة — يرجى تسجيل الدخول بحساب المسؤول أولاً.',
+      });
+    }
+    const body = (req.body || {}) as { pin?: unknown };
+    const pin = typeof body.pin === 'string' ? body.pin : '';
+    if (!pin.trim()) {
+      return res.status(400).json({
+        ok: false,
+        error: 'يرجى إدخال كلمة سر خاص المدير.',
+      });
+    }
+
+    const result = await verifyManagerPinRemote(pin);
+    if (result.unavailable) {
+      return res.status(503).json({
+        ok: false,
+        error: 'تعذر جلب كلمة السر من رابط GitHub — تحقق من الاتصال بالإنترنت.',
+      });
+    }
+    if (!result.ok) {
+      return res.status(401).json({
+        ok: false,
+        error: 'كلمة السر غير صحيحة — لا يمكن الدخول إلى خاص المدير.',
+      });
+    }
+    return res.json({ ok: true });
+  });
+
+  app.post('/api/auth/verify-templates', async (req, res) => {
+    if (!isSafeMutationRequest(req)) {
+      return res.status(403).json({ ok: false, error: 'طلب غير مصرح به.' });
+    }
+    const session = getAuthenticatedSession(req);
+    if (!session || session.r !== 'admin') {
+      return res.status(401).json({
+        ok: false,
+        error: 'انتهت الجلسة — يرجى تسجيل الدخول بحساب المسؤول أولاً.',
+      });
+    }
+    const body = (req.body || {}) as { pin?: unknown };
+    const pin = typeof body.pin === 'string' ? body.pin : '';
+    if (!pin.trim()) {
+      return res.status(400).json({
+        ok: false,
+        error: 'يرجى إدخال الرقم السري لقسم تعديلات النماذج والتصاريح.',
+      });
+    }
+
+    const result = await verifyTemplatesPinRemote(pin);
+    if (result.unavailable) {
+      return res.status(503).json({
+        ok: false,
+        error: 'تعذر جلب كلمة السر من رابط GitHub — تحقق من الاتصال بالإنترنت.',
+      });
+    }
+    if (!result.ok) {
+      return res.status(401).json({
+        ok: false,
+        error: 'كلمة السر غير صحيحة — يجب إدخال نفس كلمة سر خاص المدير.',
+      });
+    }
+    return res.json({ ok: true });
+  });
+
+  app.get('/api/vault/staff', async (req, res) => {
+    const session = getAuthenticatedSession(req);
+    if (!session) {
+      return res.status(401).json({ ok: false, error: 'يرجى تسجيل الدخول أولاً.' });
+    }
+    const staffNames = await getVaultStaffNames();
+    return res.json({ ok: true, staffNames });
+  });
+
+  app.post('/api/auth/verify-vault', async (req, res) => {
+    if (!isSafeMutationRequest(req)) {
+      return res.status(403).json({ ok: false, error: 'طلب غير مصرح به.' });
+    }
+    const session = getAuthenticatedSession(req);
+    if (!session || session.r !== 'admin') {
+      return res.status(401).json({
+        ok: false,
+        error: 'انتهت الجلسة — يرجى تسجيل الدخول بحساب المسؤول أولاً.',
+      });
+    }
+    const body = (req.body || {}) as {
+      staffName?: unknown;
+      password?: unknown;
+    };
+    const staffName = typeof body.staffName === 'string' ? body.staffName.trim() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (!staffName || !password.trim()) {
+      return res.status(400).json({
+        ok: false,
+        error: 'يرجى اختيار الاسم وإدخال كلمة المرور.',
+      });
+    }
+
+    const result = await verifyVaultStaffPassword(staffName, password);
+    if (result.unavailable) {
+      return res.status(503).json({
+        ok: false,
+        error: 'تعذر التحقق من رابط GitHub — تحقق من الاتصال بالإنترنت.',
+      });
+    }
+    if (!result.ok) {
+      return res.status(401).json({
+        ok: false,
+        error: `كلمة المرور الخاصة بـ "${staffName}" غير صحيحة.`,
+      });
+    }
+    return res.json({
+      ok: true,
+      staffName: result.matchedName || staffName,
     });
   });
 
@@ -612,7 +739,13 @@ async function startServer() {
       distCandidates.find((p) => fs.existsSync(path.join(p, 'index.html'))) ||
       path.resolve(process.cwd(), 'dist');
     app.use((req, res, next) => {
-      if (req.path === '/' || req.path === '/index.html' || req.path === '/sw.js') {
+      if (
+        req.path === '/' ||
+        req.path === '/index.html' ||
+        req.path === '/sw.js' ||
+        req.path === '/registerSW.js' ||
+        req.path === '/manifest.webmanifest'
+      ) {
         res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       }
       next();

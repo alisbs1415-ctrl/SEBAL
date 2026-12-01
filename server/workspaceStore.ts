@@ -118,6 +118,12 @@ export interface CustodyReceiptData {
   delivererDate: string;
 }
 
+export type LinkedHotelKey = 'sebalPlus' | 'sebalAlmasy' | 'sebal';
+
+export type HotelRiyalBreakdowns = Partial<
+  Record<LinkedHotelKey, Record<AccountsRiyalDenom, number>>
+>;
+
 export interface AccountsSheetData {
   date: string;
   riyalCounts: Record<AccountsRiyalDenom, number>;
@@ -129,6 +135,8 @@ export interface AccountsSheetData {
   insurance: number;
   accounts: number;
   signature: string;
+  linkedHotel?: LinkedHotelKey | null;
+  hotelRiyalBreakdowns?: HotelRiyalBreakdowns;
 }
 
 export interface RoomItem {
@@ -322,6 +330,53 @@ export interface DisbursementApprovalData {
   generalManagerSignature: string;
 }
 
+export interface WorkerTerminationData {
+  employeeName: string;
+  idNumber: string;
+  jobTitle: string;
+  lastWorkDate: string;
+  supervisorSignature: string;
+  timeKeeperSignature: string;
+  hotelManagerSignature: string;
+  hrSignature: string;
+}
+
+export interface FingerprintDeclarationData {
+  employeeName: string;
+  civilRegistry: string;
+  missedCheckIn: boolean;
+  checkInTime: string;
+  missedCheckOut: boolean;
+  checkOutTime: string;
+  permissionExcuse: boolean;
+  dayName: string;
+  date: string;
+  reason: string;
+  employeeSignature: string;
+  directManagerName: string;
+  directManagerSignature: string;
+  hrUnitManagerName: string;
+  hrUnitManagerSignature: string;
+  adminEfficiencyManagerName: string;
+  adminEfficiencyManagerSignature: string;
+}
+
+export interface CertificatePermitItem {
+  id: string;
+  title: string;
+}
+
+export interface TemplateChangeEntry {
+  id: string;
+  templateKey: string;
+  templateLabel: string;
+  previousImageUrl: string;
+  newImageUrl: string;
+  changedAt: number;
+  changedDateStr: string;
+  changedTimeStr: string;
+}
+
 export type ManagerRecordFolder =
   | 'purchase'
   | 'commencement'
@@ -329,7 +384,9 @@ export type ManagerRecordFolder =
   | 'deduction'
   | 'settlement'
   | 'profile'
-  | 'disbursement';
+  | 'disbursement'
+  | 'termination'
+  | 'fingerprint';
 
 export interface ManagerSavedRecord {
   id: string;
@@ -347,10 +404,13 @@ export interface ManagerSavedRecord {
   finalSettlement?: FinalSettlementData;
   employeeProfile?: EmployeeProfileData;
   disbursementApproval?: DisbursementApprovalData;
+  workerTermination?: WorkerTerminationData;
+  fingerprintDeclaration?: FingerprintDeclarationData;
 }
 
 export interface AccountsSavedRecord {
   id: string;
+  savedBy?: string;
   title: string;
   subtitle: string;
   savedAt: number;
@@ -374,6 +434,46 @@ export interface LeaveSavedRecord {
   leaveRequest: LeaveRequestData;
 }
 
+export interface CustodySavedRecord {
+  id: string;
+  receiverName: string;
+  title: string;
+  subtitle: string;
+  savedAt: number;
+  savedDateStr: string;
+  savedDayName: string;
+  savedTimeStr: string;
+  searchText: string;
+  custodyReceipt: CustodyReceiptData;
+}
+
+export type DeletedArchiveFolder = 'accounts' | 'manager' | 'tables' | 'leave';
+
+export interface DeletedTableSnapshotPayload {
+  kind: 'room' | 'company' | 'rooms_batch' | 'custody';
+  rooms?: RoomItem[];
+  companies?: Company[];
+  custodyReceipt?: CustodyReceiptData;
+  custodyRecord?: CustodySavedRecord;
+}
+
+export interface DeletedArchiveItem {
+  id: string;
+  folder: DeletedArchiveFolder;
+  sourceLabel: string;
+  title: string;
+  subtitle: string;
+  deletedAt: number;
+  deletedDateStr: string;
+  deletedDayName: string;
+  deletedTimeStr: string;
+  searchText: string;
+  accountsRecord?: AccountsSavedRecord;
+  managerRecord?: ManagerSavedRecord;
+  leaveRecord?: LeaveSavedRecord;
+  tableSnapshot?: DeletedTableSnapshotPayload;
+}
+
 export interface AppSettings {
   operatorName: string;
 }
@@ -391,10 +491,17 @@ export interface AppState {
   finalSettlement: FinalSettlementData;
   employeeProfile: EmployeeProfileData;
   disbursementApproval: DisbursementApprovalData;
+  workerTermination: WorkerTerminationData;
+  fingerprintDeclaration?: FingerprintDeclarationData;
   custodyReceipt: CustodyReceiptData;
   managerArchive: ManagerSavedRecord[];
   accountsArchive: AccountsSavedRecord[];
   leaveArchive: LeaveSavedRecord[];
+  custodyArchive?: CustodySavedRecord[];
+  deletedArchive?: DeletedArchiveItem[];
+  certificates?: CertificatePermitItem[];
+  templateImages?: Record<string, string>;
+  templateHistory?: TemplateChangeEntry[];
   settings: AppSettings;
 }
 
@@ -726,6 +833,61 @@ function createEmptyDisbursementApproval(): DisbursementApprovalData {
   };
 }
 
+function createEmptyWorkerTermination(): WorkerTerminationData {
+  return {
+    employeeName: '',
+    idNumber: '',
+    jobTitle: '',
+    lastWorkDate: '',
+    supervisorSignature: '',
+    timeKeeperSignature: '',
+    hotelManagerSignature: '',
+    hrSignature: '',
+  };
+}
+
+function createEmptyFingerprintDeclaration(): FingerprintDeclarationData {
+  return {
+    employeeName: '',
+    civilRegistry: '',
+    missedCheckIn: false,
+    checkInTime: '',
+    missedCheckOut: false,
+    checkOutTime: '',
+    permissionExcuse: false,
+    dayName: '',
+    date: '',
+    reason: '',
+    employeeSignature: '',
+    directManagerName: '',
+    directManagerSignature: '',
+    hrUnitManagerName: '',
+    hrUnitManagerSignature: '',
+    adminEfficiencyManagerName: '',
+    adminEfficiencyManagerSignature: '',
+  };
+}
+
+function createDefaultCertificates(): CertificatePermitItem[] {
+  return [
+    { id: 'cert_tourism', title: 'ترخيص وزارة السياحة' },
+    { id: 'cert_civil_defense', title: 'شهادة الدفاع المدني' },
+    { id: 'cert_municipality', title: 'رخصة البلدية' },
+    { id: 'cert_commercial', title: 'السجل التجاري' },
+    { id: 'cert_hajj_housing', title: 'تصريح إسكان الحجاج' },
+  ];
+}
+
+const SAFE_IMAGE_DATA_URL_REGEX =
+  /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i;
+
+function sanitizeSafeTemplateImageUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 3_500_000) return '';
+  return SAFE_IMAGE_DATA_URL_REGEX.test(trimmed) ? trimmed : '';
+}
+
 function createEmptyCustodyRow(): CustodyReceiptRow {
   return {
     itemDetails: '',
@@ -812,10 +974,17 @@ function createInitialSeedState(): AppState {
     finalSettlement: createEmptyFinalSettlement(),
     employeeProfile: createEmptyEmployeeProfile(),
     disbursementApproval: createEmptyDisbursementApproval(),
+    workerTermination: createEmptyWorkerTermination(),
+    fingerprintDeclaration: createEmptyFingerprintDeclaration(),
     custodyReceipt: createEmptyCustodyReceipt(),
     managerArchive: [],
     accountsArchive: [],
     leaveArchive: [],
+    custodyArchive: [],
+    deletedArchive: [],
+    certificates: createDefaultCertificates(),
+    templateImages: {},
+    templateHistory: [],
     settings: {
       operatorName: 'ali',
     },
@@ -880,17 +1049,38 @@ export function sanitizeAppState(raw: unknown): AppState {
     const n = Number(val);
     return Number.isFinite(n) && n >= 0 ? n : fallback;
   };
-  const riyalCounts = { ...baseAccounts.riyalCounts };
-  const rawRiyal = (rawAcc.riyalCounts && typeof rawAcc.riyalCounts === 'object' ? rawAcc.riyalCounts : {}) as Record<string, unknown>;
-  for (const d of ACCOUNTS_RIYAL_DENOMS) {
-    riyalCounts[d] = Math.floor(safeNum(rawRiyal[String(d)], 0));
-  }
+  const sanitizeRiyalMap = (rawMap: unknown): Record<AccountsRiyalDenom, number> => {
+    const out = { ...baseAccounts.riyalCounts };
+    const src = (rawMap && typeof rawMap === 'object' ? rawMap : {}) as Record<string, unknown>;
+    for (const d of ACCOUNTS_RIYAL_DENOMS) {
+      out[d] = Math.floor(safeNum(src[String(d)], 0));
+    }
+    return out;
+  };
+  const validLinkedHotels = new Set<LinkedHotelKey>(['sebalPlus', 'sebalAlmasy', 'sebal']);
+  const sanitizeBreakdowns = (rawB: unknown): HotelRiyalBreakdowns | undefined => {
+    if (!rawB || typeof rawB !== 'object') return undefined;
+    const obj = rawB as Record<string, unknown>;
+    const result: HotelRiyalBreakdowns = {};
+    for (const hk of validLinkedHotels) {
+      if (obj[hk] && typeof obj[hk] === 'object') {
+        result[hk] = sanitizeRiyalMap(obj[hk]);
+      }
+    }
+    return Object.keys(result).length > 0 ? result : undefined;
+  };
+
+  const riyalCounts = sanitizeRiyalMap(rawAcc.riyalCounts);
   const dollarCounts = { ...baseAccounts.dollarCounts };
   const rawDollar = (rawAcc.dollarCounts && typeof rawAcc.dollarCounts === 'object' ? rawAcc.dollarCounts : {}) as Record<string, unknown>;
   for (const d of ACCOUNTS_DOLLAR_DENOMS) {
     dollarCounts[d] = Math.floor(safeNum(rawDollar[String(d)], 0));
   }
   const dollarRateNum = Number(rawAcc.dollarRate);
+  const linkedHotel = validLinkedHotels.has(rawAcc.linkedHotel as LinkedHotelKey)
+    ? (rawAcc.linkedHotel as LinkedHotelKey)
+    : null;
+  const hotelRiyalBreakdowns = sanitizeBreakdowns(rawAcc.hotelRiyalBreakdowns);
   const accounts: AccountsSheetData = {
     date: typeof rawAcc.date === 'string' && rawAcc.date.trim() ? rawAcc.date.trim() : baseAccounts.date,
     riyalCounts,
@@ -902,6 +1092,8 @@ export function sanitizeAppState(raw: unknown): AppState {
     insurance: safeNum(rawAcc.insurance, 0),
     accounts: safeNum(rawAcc.accounts, 0),
     signature: typeof rawAcc.signature === 'string' ? rawAcc.signature : '',
+    ...(linkedHotel ? { linkedHotel } : {}),
+    ...(hotelRiyalBreakdowns ? { hotelRiyalBreakdowns } : {}),
   };
 
   const baseLeave = createEmptyLeaveRequest();
@@ -1024,44 +1216,45 @@ export function sanitizeAppState(raw: unknown): AppState {
   };
 
   const baseCustody = createEmptyCustodyReceipt();
-  const rawCustody = (
-    input.custodyReceipt && typeof input.custodyReceipt === 'object'
-      ? input.custodyReceipt
-      : {}
-  ) as Partial<CustodyReceiptData>;
-  const rawCustodyRows = Array.isArray(rawCustody.rows) ? rawCustody.rows : [];
-  const custodyRows: CustodyReceiptRow[] = Array.from(
-    { length: Math.max(5, Math.min(rawCustodyRows.length, 40)) },
-    (_, idx) => {
-      const r = (rawCustodyRows[idx] && typeof rawCustodyRows[idx] === 'object'
-        ? rawCustodyRows[idx]
-        : {}) as Partial<CustodyReceiptRow>;
-      return {
-        itemDetails: safeStr(r.itemDetails),
-        quantity: safeStr(r.quantity),
-        condition: safeStr(r.condition),
-        value: safeStr(r.value),
-        notes: safeStr(r.notes),
-      };
-    }
-  );
-  const custodyReceipt: CustodyReceiptData = {
-    organizationAr:
-      safeStr(rawCustody.organizationAr, baseCustody.organizationAr) ||
-      baseCustody.organizationAr,
-    organizationEn:
-      safeStr(rawCustody.organizationEn, baseCustody.organizationEn) ||
-      baseCustody.organizationEn,
-    hotelAr: safeStr(rawCustody.hotelAr, baseCustody.hotelAr) || baseCustody.hotelAr,
-    hotelEn: safeStr(rawCustody.hotelEn, baseCustody.hotelEn) || baseCustody.hotelEn,
-    rows: custodyRows,
-    receiverSignature: safeStr(rawCustody.receiverSignature),
-    receiverName: safeStr(rawCustody.receiverName),
-    receiverDate: safeStr(rawCustody.receiverDate),
-    delivererSignature: safeStr(rawCustody.delivererSignature),
-    delivererName: safeStr(rawCustody.delivererName),
-    delivererDate: safeStr(rawCustody.delivererDate),
+  const sanitizeCustodyItem = (rawItem: unknown): CustodyReceiptData => {
+    const rawC = (
+      rawItem && typeof rawItem === 'object' ? rawItem : {}
+    ) as Partial<CustodyReceiptData>;
+    const rawCustodyRows = Array.isArray(rawC.rows) ? rawC.rows : [];
+    const custodyRows: CustodyReceiptRow[] = Array.from(
+      { length: Math.max(5, Math.min(rawCustodyRows.length, 40)) },
+      (_, idx) => {
+        const r = (rawCustodyRows[idx] && typeof rawCustodyRows[idx] === 'object'
+          ? rawCustodyRows[idx]
+          : {}) as Partial<CustodyReceiptRow>;
+        return {
+          itemDetails: safeStr(r.itemDetails),
+          quantity: safeStr(r.quantity),
+          condition: safeStr(r.condition),
+          value: safeStr(r.value),
+          notes: safeStr(r.notes),
+        };
+      }
+    );
+    return {
+      organizationAr:
+        safeStr(rawC.organizationAr, baseCustody.organizationAr) ||
+        baseCustody.organizationAr,
+      organizationEn:
+        safeStr(rawC.organizationEn, baseCustody.organizationEn) ||
+        baseCustody.organizationEn,
+      hotelAr: safeStr(rawC.hotelAr, baseCustody.hotelAr) || baseCustody.hotelAr,
+      hotelEn: safeStr(rawC.hotelEn, baseCustody.hotelEn) || baseCustody.hotelEn,
+      rows: custodyRows,
+      receiverSignature: safeStr(rawC.receiverSignature),
+      receiverName: safeStr(rawC.receiverName),
+      receiverDate: safeStr(rawC.receiverDate),
+      delivererSignature: safeStr(rawC.delivererSignature),
+      delivererName: safeStr(rawC.delivererName),
+      delivererDate: safeStr(rawC.delivererDate),
+    };
   };
+  const custodyReceipt: CustodyReceiptData = sanitizeCustodyItem(input.custodyReceipt);
 
   const sanitizeSd = (rawItem: unknown): SalaryDeductionData => {
     const rS = (rawItem && typeof rawItem === 'object' ? rawItem : {}) as Partial<SalaryDeductionData>;
@@ -1290,6 +1483,47 @@ export function sanitizeAppState(raw: unknown): AppState {
   };
   const disbursementApproval: DisbursementApprovalData = sanitizeDa(input.disbursementApproval);
 
+  const sanitizeWt = (rawItem: unknown): WorkerTerminationData => {
+    const rW = (rawItem && typeof rawItem === 'object' ? rawItem : {}) as Partial<WorkerTerminationData>;
+    return {
+      employeeName: safeStr(rW.employeeName),
+      idNumber: safeStr(rW.idNumber),
+      jobTitle: safeStr(rW.jobTitle),
+      lastWorkDate: safeStr(rW.lastWorkDate),
+      supervisorSignature: safeStr(rW.supervisorSignature),
+      timeKeeperSignature: safeStr(rW.timeKeeperSignature),
+      hotelManagerSignature: safeStr(rW.hotelManagerSignature),
+      hrSignature: safeStr(rW.hrSignature),
+    };
+  };
+  const workerTermination: WorkerTerminationData = sanitizeWt(input.workerTermination);
+
+  const sanitizeFp = (rawItem: unknown): FingerprintDeclarationData => {
+    const rF = (rawItem && typeof rawItem === 'object' ? rawItem : {}) as Partial<FingerprintDeclarationData>;
+    return {
+      employeeName: safeStr(rF.employeeName),
+      civilRegistry: safeStr(rF.civilRegistry),
+      missedCheckIn: Boolean(rF.missedCheckIn),
+      checkInTime: safeStr(rF.checkInTime),
+      missedCheckOut: Boolean(rF.missedCheckOut),
+      checkOutTime: safeStr(rF.checkOutTime),
+      permissionExcuse: Boolean(rF.permissionExcuse),
+      dayName: safeStr(rF.dayName),
+      date: safeStr(rF.date),
+      reason: safeStr(rF.reason),
+      employeeSignature: safeStr(rF.employeeSignature),
+      directManagerName: safeStr(rF.directManagerName),
+      directManagerSignature: safeStr(rF.directManagerSignature),
+      hrUnitManagerName: safeStr(rF.hrUnitManagerName),
+      hrUnitManagerSignature: safeStr(rF.hrUnitManagerSignature),
+      adminEfficiencyManagerName: safeStr(rF.adminEfficiencyManagerName),
+      adminEfficiencyManagerSignature: safeStr(rF.adminEfficiencyManagerSignature),
+    };
+  };
+  const fingerprintDeclaration: FingerprintDeclarationData = sanitizeFp(
+    input.fingerprintDeclaration
+  );
+
   const validFolders = new Set<ManagerRecordFolder>([
     'purchase',
     'commencement',
@@ -1298,6 +1532,8 @@ export function sanitizeAppState(raw: unknown): AppState {
     'settlement',
     'profile',
     'disbursement',
+    'termination',
+    'fingerprint',
   ]);
   const sanitizePo = (rawItem: unknown): PurchaseOrderData => {
     const rPo = (rawItem && typeof rawItem === 'object' ? rawItem : {}) as Partial<PurchaseOrderData>;
@@ -1411,6 +1647,12 @@ export function sanitizeAppState(raw: unknown): AppState {
           ...(item.folder === 'disbursement' && item.disbursementApproval
             ? { disbursementApproval: sanitizeDa(item.disbursementApproval) }
             : {}),
+          ...(item.folder === 'termination' && item.workerTermination
+            ? { workerTermination: sanitizeWt(item.workerTermination) }
+            : {}),
+          ...(item.folder === 'fingerprint' && item.fingerprintDeclaration
+            ? { fingerprintDeclaration: sanitizeFp(item.fingerprintDeclaration) }
+            : {}),
         }))
     : [];
 
@@ -1427,6 +1669,10 @@ export function sanitizeAppState(raw: unknown): AppState {
       dc[d] = Math.floor(safeNum(rDollar[String(d)], 0));
     }
     const dr = Number(rA.dollarRate);
+    const lHotel = validLinkedHotels.has(rA.linkedHotel as LinkedHotelKey)
+      ? (rA.linkedHotel as LinkedHotelKey)
+      : null;
+    const hBreakdowns = sanitizeBreakdowns(rA.hotelRiyalBreakdowns);
     return {
       date: typeof rA.date === 'string' && rA.date.trim() ? rA.date.trim() : baseAccounts.date,
       riyalCounts: rc,
@@ -1438,6 +1684,8 @@ export function sanitizeAppState(raw: unknown): AppState {
       insurance: safeNum(rA.insurance, 0),
       accounts: safeNum(rA.accounts, 0),
       signature: safeStr(rA.signature),
+      ...(lHotel ? { linkedHotel: lHotel } : {}),
+      ...(hBreakdowns ? { hotelRiyalBreakdowns: hBreakdowns } : {}),
     };
   };
 
@@ -1475,17 +1723,21 @@ export function sanitizeAppState(raw: unknown): AppState {
             Boolean(item) && typeof item.id === 'string' && Boolean(item.accounts)
         )
         .slice(0, 500)
-        .map((item) => ({
-          id: item.id,
-          title: safeStr(item.title),
-          subtitle: safeStr(item.subtitle),
-          savedAt: typeof item.savedAt === 'number' ? item.savedAt : Date.now(),
-          savedDateStr: safeStr(item.savedDateStr),
-          savedDayName: safeStr(item.savedDayName),
-          savedTimeStr: safeStr(item.savedTimeStr),
-          searchText: safeStr(item.searchText),
-          accounts: sanitizeAccountsItem(item.accounts),
-        }))
+        .map((item) => {
+          const cleanSavedBy = safeStr(item.savedBy).trim();
+          return {
+            id: item.id,
+            ...(cleanSavedBy ? { savedBy: cleanSavedBy } : {}),
+            title: safeStr(item.title),
+            subtitle: safeStr(item.subtitle),
+            savedAt: typeof item.savedAt === 'number' ? item.savedAt : Date.now(),
+            savedDateStr: safeStr(item.savedDateStr),
+            savedDayName: safeStr(item.savedDayName),
+            savedTimeStr: safeStr(item.savedTimeStr),
+            searchText: safeStr(item.searchText),
+            accounts: sanitizeAccountsItem(item.accounts),
+          };
+        })
     : [];
 
   const leaveArchive: LeaveSavedRecord[] = Array.isArray(input.leaveArchive)
@@ -1515,6 +1767,273 @@ export function sanitizeAppState(raw: unknown): AppState {
         })
     : [];
 
+  const custodyArchive: CustodySavedRecord[] = Array.isArray(input.custodyArchive)
+    ? input.custodyArchive
+        .filter(
+          (item): item is CustodySavedRecord =>
+            Boolean(item) && typeof item.id === 'string' && Boolean(item.custodyReceipt)
+        )
+        .slice(0, 500)
+        .map((item) => {
+          const sanitizedCustody = sanitizeCustodyItem(item.custodyReceipt);
+          return {
+            id: item.id,
+            receiverName:
+              safeStr(item.receiverName).trim() ||
+              sanitizedCustody.receiverName.trim() ||
+              'بدون اسم',
+            title: safeStr(item.title),
+            subtitle: safeStr(item.subtitle),
+            savedAt: typeof item.savedAt === 'number' ? item.savedAt : Date.now(),
+            savedDateStr: safeStr(item.savedDateStr),
+            savedDayName: safeStr(item.savedDayName),
+            savedTimeStr: safeStr(item.savedTimeStr),
+            searchText: safeStr(item.searchText),
+            custodyReceipt: sanitizedCustody,
+          };
+        })
+    : [];
+
+  const validDeletedFolders = new Set<DeletedArchiveFolder>([
+    'accounts',
+    'manager',
+    'tables',
+    'leave',
+  ]);
+  const validSnapshotKinds = new Set(['room', 'company', 'rooms_batch', 'custody']);
+
+  const deletedArchive: DeletedArchiveItem[] = Array.isArray(input.deletedArchive)
+    ? input.deletedArchive
+        .filter(
+          (item): item is DeletedArchiveItem =>
+            Boolean(item) &&
+            typeof item.id === 'string' &&
+            validDeletedFolders.has(item.folder as DeletedArchiveFolder)
+        )
+        .slice(0, 250)
+        .map((item) => {
+          const out: DeletedArchiveItem = {
+            id: item.id,
+            folder: item.folder,
+            sourceLabel: safeStr(item.sourceLabel),
+            title: safeStr(item.title),
+            subtitle: safeStr(item.subtitle),
+            deletedAt: typeof item.deletedAt === 'number' ? item.deletedAt : Date.now(),
+            deletedDateStr: safeStr(item.deletedDateStr),
+            deletedDayName: safeStr(item.deletedDayName),
+            deletedTimeStr: safeStr(item.deletedTimeStr),
+            searchText: safeStr(item.searchText),
+          };
+          if (item.accountsRecord && item.accountsRecord.accounts) {
+            out.accountsRecord = {
+              id: safeStr(item.accountsRecord.id),
+              ...(safeStr(item.accountsRecord.savedBy).trim()
+                ? { savedBy: safeStr(item.accountsRecord.savedBy).trim() }
+                : {}),
+              title: safeStr(item.accountsRecord.title),
+              subtitle: safeStr(item.accountsRecord.subtitle),
+              savedAt:
+                typeof item.accountsRecord.savedAt === 'number'
+                  ? item.accountsRecord.savedAt
+                  : out.deletedAt,
+              savedDateStr: safeStr(item.accountsRecord.savedDateStr),
+              savedDayName: safeStr(item.accountsRecord.savedDayName),
+              savedTimeStr: safeStr(item.accountsRecord.savedTimeStr),
+              searchText: safeStr(item.accountsRecord.searchText),
+              accounts: sanitizeAccountsItem(item.accountsRecord.accounts),
+            };
+          }
+          if (
+            item.managerRecord &&
+            validFolders.has(item.managerRecord.folder as ManagerRecordFolder)
+          ) {
+            const mr = item.managerRecord;
+            out.managerRecord = {
+              id: safeStr(mr.id),
+              folder: mr.folder,
+              title: safeStr(mr.title),
+              subtitle: safeStr(mr.subtitle),
+              savedAt: typeof mr.savedAt === 'number' ? mr.savedAt : out.deletedAt,
+              savedDateStr: safeStr(mr.savedDateStr),
+              savedTimeStr: safeStr(mr.savedTimeStr),
+              searchText: safeStr(mr.searchText),
+              ...(mr.folder === 'purchase' && mr.purchaseOrder
+                ? { purchaseOrder: sanitizePo(mr.purchaseOrder) }
+                : {}),
+              ...(mr.folder === 'commencement' && mr.workCommencement
+                ? { workCommencement: sanitizeWc(mr.workCommencement) }
+                : {}),
+              ...(mr.folder === 'completion' && mr.workCompletion
+                ? { workCompletion: sanitizeWp(mr.workCompletion) }
+                : {}),
+              ...(mr.folder === 'deduction' && mr.salaryDeduction
+                ? { salaryDeduction: sanitizeSd(mr.salaryDeduction) }
+                : {}),
+              ...(mr.folder === 'settlement' && mr.finalSettlement
+                ? { finalSettlement: sanitizeFs(mr.finalSettlement) }
+                : {}),
+              ...(mr.folder === 'profile' && mr.employeeProfile
+                ? { employeeProfile: sanitizeEp(mr.employeeProfile) }
+                : {}),
+              ...(mr.folder === 'disbursement' && mr.disbursementApproval
+                ? { disbursementApproval: sanitizeDa(mr.disbursementApproval) }
+                : {}),
+              ...(mr.folder === 'termination' && mr.workerTermination
+                ? { workerTermination: sanitizeWt(mr.workerTermination) }
+                : {}),
+              ...(mr.folder === 'fingerprint' && mr.fingerprintDeclaration
+                ? { fingerprintDeclaration: sanitizeFp(mr.fingerprintDeclaration) }
+                : {}),
+            };
+          }
+          if (item.leaveRecord && item.leaveRecord.leaveRequest) {
+            const lr = item.leaveRecord;
+            const sanitizedLeave = sanitizeLeaveItem(lr.leaveRequest);
+            out.leaveRecord = {
+              id: safeStr(lr.id),
+              applicantName:
+                safeStr(lr.applicantName).trim() ||
+                sanitizedLeave.applicantName.trim() ||
+                'بدون اسم',
+              title: safeStr(lr.title),
+              subtitle: safeStr(lr.subtitle),
+              savedAt: typeof lr.savedAt === 'number' ? lr.savedAt : out.deletedAt,
+              savedDateStr: safeStr(lr.savedDateStr),
+              savedDayName: safeStr(lr.savedDayName),
+              savedTimeStr: safeStr(lr.savedTimeStr),
+              searchText: safeStr(lr.searchText),
+              leaveRequest: sanitizedLeave,
+            };
+          }
+          if (
+            item.tableSnapshot &&
+            typeof item.tableSnapshot === 'object' &&
+            validSnapshotKinds.has(item.tableSnapshot.kind)
+          ) {
+            const ts = item.tableSnapshot;
+            out.tableSnapshot = {
+              kind: ts.kind,
+              ...(Array.isArray(ts.rooms)
+                ? {
+                    rooms: ts.rooms
+                      .filter(
+                        (r): r is RoomItem =>
+                          Boolean(r) &&
+                          typeof r.id === 'string' &&
+                          typeof r.number === 'string' &&
+                          VALID_TYPES.has(r.type) &&
+                          VALID_STATUSES.has(r.status)
+                      )
+                      .slice(0, 500)
+                      .map((r) => ({
+                        id: r.id,
+                        number: safeStr(r.number).trim(),
+                        type: r.type,
+                        status: r.status,
+                        companyId: typeof r.companyId === 'string' ? r.companyId : undefined,
+                        hasKey: Boolean(r.hasKey),
+                        createdAt: typeof r.createdAt === 'number' ? r.createdAt : out.deletedAt,
+                        updatedAt: typeof r.updatedAt === 'number' ? r.updatedAt : out.deletedAt,
+                      })),
+                  }
+                : {}),
+              ...(Array.isArray(ts.companies)
+                ? {
+                    companies: ts.companies
+                      .filter(
+                        (c): c is Company =>
+                          Boolean(c) && typeof c.id === 'string' && typeof c.name === 'string'
+                      )
+                      .slice(0, 100)
+                      .map((c) => ({
+                        id: c.id,
+                        name: safeStr(c.name).trim(),
+                        createdAt: typeof c.createdAt === 'number' ? c.createdAt : out.deletedAt,
+                      })),
+                  }
+                : {}),
+              ...(ts.custodyReceipt
+                ? { custodyReceipt: sanitizeCustodyItem(ts.custodyReceipt) }
+                : {}),
+              ...(ts.custodyRecord && ts.custodyRecord.custodyReceipt
+                ? {
+                    custodyRecord: {
+                      id: safeStr(ts.custodyRecord.id),
+                      receiverName:
+                        safeStr(ts.custodyRecord.receiverName).trim() ||
+                        safeStr(ts.custodyRecord.custodyReceipt.receiverName).trim() ||
+                        'بدون اسم',
+                      title: safeStr(ts.custodyRecord.title),
+                      subtitle: safeStr(ts.custodyRecord.subtitle),
+                      savedAt:
+                        typeof ts.custodyRecord.savedAt === 'number'
+                          ? ts.custodyRecord.savedAt
+                          : out.deletedAt,
+                      savedDateStr: safeStr(ts.custodyRecord.savedDateStr),
+                      savedDayName: safeStr(ts.custodyRecord.savedDayName),
+                      savedTimeStr: safeStr(ts.custodyRecord.savedTimeStr),
+                      searchText: safeStr(ts.custodyRecord.searchText),
+                      custodyReceipt: sanitizeCustodyItem(ts.custodyRecord.custodyReceipt),
+                    },
+                  }
+                : {}),
+            };
+          }
+          return out;
+        })
+    : [];
+
+  const certificates: CertificatePermitItem[] = Array.isArray(input.certificates)
+    ? (() => {
+        const cleaned = input.certificates
+          .filter(
+            (c): c is CertificatePermitItem =>
+              Boolean(c) && typeof c.id === 'string' && typeof c.title === 'string'
+          )
+          .map((c) => ({
+            id: c.id.trim(),
+            title: c.title.trim(),
+          }))
+          .filter((c) => c.id.length > 0 && c.title.length > 0)
+          .slice(0, 40);
+        return cleaned.length > 0 ? cleaned : createDefaultCertificates();
+      })()
+    : createDefaultCertificates();
+
+  const templateImages: Record<string, string> = {};
+  if (input.templateImages && typeof input.templateImages === 'object' && !Array.isArray(input.templateImages)) {
+    for (const [key, val] of Object.entries(input.templateImages)) {
+      if (typeof key !== 'string' || !key.trim() || key.length > 80) continue;
+      const safeUrl = sanitizeSafeTemplateImageUrl(val);
+      if (safeUrl) {
+        templateImages[key.trim()] = safeUrl;
+      }
+    }
+  }
+
+  const templateHistory: TemplateChangeEntry[] = Array.isArray(input.templateHistory)
+    ? input.templateHistory
+        .filter(
+          (entry): entry is TemplateChangeEntry =>
+            Boolean(entry) &&
+            typeof entry === 'object' &&
+            typeof entry.id === 'string' &&
+            typeof entry.templateKey === 'string'
+        )
+        .slice(0, 60)
+        .map((entry) => ({
+          id: entry.id,
+          templateKey: safeStr(entry.templateKey).trim(),
+          templateLabel: safeStr(entry.templateLabel).trim() || safeStr(entry.templateKey),
+          previousImageUrl: sanitizeSafeTemplateImageUrl(entry.previousImageUrl),
+          newImageUrl: sanitizeSafeTemplateImageUrl(entry.newImageUrl),
+          changedAt: typeof entry.changedAt === 'number' ? entry.changedAt : Date.now(),
+          changedDateStr: safeStr(entry.changedDateStr),
+          changedTimeStr: safeStr(entry.changedTimeStr),
+        }))
+        .filter((entry) => entry.templateKey.length > 0)
+    : [];
+
   return {
     rooms,
     companies,
@@ -1528,10 +2047,17 @@ export function sanitizeAppState(raw: unknown): AppState {
     finalSettlement,
     employeeProfile,
     disbursementApproval,
+    workerTermination,
+    fingerprintDeclaration,
     custodyReceipt,
     managerArchive,
     accountsArchive,
     leaveArchive,
+    custodyArchive,
+    deletedArchive,
+    certificates,
+    templateImages,
+    templateHistory,
     settings: { operatorName },
   };
 }

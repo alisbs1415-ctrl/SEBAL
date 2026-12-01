@@ -59,6 +59,16 @@
     margin: 5mm;
   }
 
+  @page custom-template-portrait {
+    size: A4 portrait;
+    margin: 0;
+  }
+
+  @page custom-template-landscape {
+    size: A4 landscape;
+    margin: 0;
+  }
+
   html,
   body {
     background: #ffffff !important;
@@ -68,6 +78,37 @@
     padding: 10mm !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
+  }
+
+  body:has(.custom-template-print-page) {
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .custom-template-print-page {
+    page: custom-template-portrait;
+    width: 100% !important;
+    height: 100vh !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    overflow: hidden !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .custom-template-print-page.is-landscape {
+    page: custom-template-landscape;
+  }
+
+  .custom-template-print-page.is-multipage {
+    height: auto !important;
+    display: block !important;
+    overflow: visible !important;
+    break-inside: auto;
+    page-break-inside: auto;
   }
 
   .croquis-print-page {

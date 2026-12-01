@@ -8,6 +8,7 @@ import {
   FileCheck,
   FileCheck2,
   FileMinus2,
+  Fingerprint,
   History,
   ImagePlus,
   Keyboard,
@@ -18,18 +19,22 @@ import {
   Sparkles,
   Trash2,
   UserCheck,
+  UserX,
 } from 'lucide-react';
 import type {
   AccountsDollarDenom,
   AccountsRiyalDenom,
   AccountsSavedRecord,
   AccountsSheetData,
+  CertificatePermitItem,
   CustodyReceiptData,
   CustodyReceiptRow,
+  CustodySavedRecord,
   DisbursementApprovalData,
   EmployeeProfileData,
   FinanceTab,
   FinalSettlementData,
+  FingerprintDeclarationData,
   LayoutMode,
   LeaveRequestData,
   LeaveSavedRecord,
@@ -42,15 +47,16 @@ import type {
   RoomStatus,
   RoomType,
   SalaryDeductionData,
-  UndoEntry,
   WorkCommencementData,
   WorkCompletionData,
+  WorkerTerminationData,
 } from '../types/hotel';
 import {
   MANAGER_FOLDER_LABELS,
   ROOM_TYPES,
   ROOM_TYPE_FULL_LABELS,
   ROOM_TYPE_LABELS,
+  type VaultStaffName,
   isRoomUnavailable,
   normalizeDigits,
   parseRoomNumbersFromText,
@@ -58,11 +64,20 @@ import {
 } from '../utils/roomHelpers';
 import { AccountsArchiveModal } from './AccountsArchiveModal';
 import { AccountsPrintSheet, AccountsSheet } from './AccountsSheet';
+import {
+  CertificatesPermitsPrintSheet,
+  CertificatesPermitsSheet,
+} from './CertificatesPermitsSheet';
 import { ConfirmModal } from './ConfirmModal';
+import { CustodyArchiveModal } from './CustodyArchiveModal';
 import {
   CustodyReceiptPrintSheet,
   CustodyReceiptSheet,
 } from './CustodyReceiptSheet';
+import {
+  CustomTemplatePrintSheet,
+  CustomTemplateSheetView,
+} from './CustomTemplateSheetView';
 import {
   DisbursementApprovalPrintSheet,
   DisbursementApprovalSheet,
@@ -76,6 +91,10 @@ import {
   FinalSettlementSheet,
 } from './FinalSettlementSheet';
 import {
+  FingerprintDeclarationPrintSheet,
+  FingerprintDeclarationSheet,
+} from './FingerprintDeclarationSheet';
+import {
   type CroquisMode,
   HotelCroquisPrintSheet,
   HotelCroquisSheet,
@@ -85,10 +104,7 @@ import { LeaveRequestPrintSheet, LeaveRequestSheet } from './LeaveRequestSheet';
 import { ManagerArchivePanel } from './ManagerArchivePanel';
 import { ManagerDeletedLogModal } from './ManagerDeletedLogModal';
 import { PurchaseOrderPrintSheet, PurchaseOrderSheet } from './PurchaseOrderSheet';
-import {
-  SalaryDeductionPrintSheet,
-  SalaryDeductionSheet,
-} from './SalaryDeductionSheet';
+import { SalaryDeductionPrintSheet, SalaryDeductionSheet } from './SalaryDeductionSheet';
 import {
   WorkCommencementPrintSheet,
   WorkCommencementSheet,
@@ -97,6 +113,10 @@ import {
   WorkCompletionPrintSheet,
   WorkCompletionSheet,
 } from './WorkCompletionSheet';
+import {
+  WorkerTerminationPrintSheet,
+  WorkerTerminationSheet,
+} from './WorkerTerminationSheet';
 
 interface RoomsTabProps {
   accounts: AccountsSheetData;
@@ -108,12 +128,16 @@ interface RoomsTabProps {
   finalSettlement: FinalSettlementData;
   employeeProfile: EmployeeProfileData;
   disbursementApproval: DisbursementApprovalData;
+  workerTermination: WorkerTerminationData;
+  fingerprintDeclaration: FingerprintDeclarationData;
   custodyReceipt: CustodyReceiptData;
+  certificates?: CertificatePermitItem[];
+  templateImages?: Record<string, string>;
   managerArchive: ManagerSavedRecord[];
   accountsArchive?: AccountsSavedRecord[];
   leaveArchive?: LeaveSavedRecord[];
+  custodyArchive?: CustodySavedRecord[];
   deletedManagerRecords?: ManagerSavedRecord[];
-  history?: UndoEntry[];
   rooms: RoomItem[];
   layoutMode?: LayoutMode;
   activeFinanceTab?: FinanceTab;
@@ -127,6 +151,12 @@ interface RoomsTabProps {
   onChangeCroquisMode?: (mode: CroquisMode) => void;
   sessionToken?: string | null;
   isGuest?: boolean;
+  vaultStaffNames?: string[];
+  onRefreshVaultStaffNames?: () => Promise<string[]>;
+  onVerifyVaultPassword?: (
+    staffName: string,
+    password: string
+  ) => Promise<{ ok: boolean; staffName?: string; error?: string }>;
   onSetAccountsRiyalCount: (denom: AccountsRiyalDenom, count: number) => void;
   onSetAccountsDollarCount: (denom: AccountsDollarDenom, count: number) => void;
   onUpdateAccountsSheet: (
@@ -134,6 +164,7 @@ interface RoomsTabProps {
       Pick<
         AccountsSheetData,
         | 'date'
+        | 'riyalCounts'
         | 'dollarRate'
         | 'sebalAlmasy'
         | 'sebal'
@@ -141,6 +172,8 @@ interface RoomsTabProps {
         | 'insurance'
         | 'accounts'
         | 'signature'
+        | 'linkedHotel'
+        | 'hotelRiyalBreakdowns'
       >
     >
   ) => void;
@@ -163,6 +196,10 @@ interface RoomsTabProps {
   onClearEmployeeProfile: () => void;
   onUpdateDisbursementApproval: (patch: Partial<DisbursementApprovalData>) => void;
   onClearDisbursementApproval: () => void;
+  onUpdateWorkerTermination: (patch: Partial<WorkerTerminationData>) => void;
+  onClearWorkerTermination: () => void;
+  onUpdateFingerprintDeclaration: (patch: Partial<FingerprintDeclarationData>) => void;
+  onClearFingerprintDeclaration: () => void;
   onUpdateCustodyReceipt: (patch: Partial<CustodyReceiptData>) => void;
   onUpdateCustodyReceiptRow: (index: number, patch: Partial<CustodyReceiptRow>) => void;
   onAddCustodyReceiptRow: () => void;
@@ -173,14 +210,15 @@ interface RoomsTabProps {
   onRestoreDeletedManagerRecord?: (recordId: string) => ManagerSavedRecord | null;
   onPurgeDeletedManagerRecord?: (recordId: string) => void;
   onClearDeletedManagerRecords?: () => void;
-  onUndoHistoryEntry?: (entryId: string) => void;
-  onDeleteHistoryEntry?: (entryId: string) => void;
-  onSaveAccountsRecord?: () => AccountsSavedRecord | null;
+  onSaveAccountsRecord?: (savedBy?: string) => AccountsSavedRecord | null;
   onLoadAccountsRecord?: (recordId: string) => AccountsSavedRecord | null;
   onDeleteAccountsRecord?: (recordId: string) => void;
   onSaveLeaveRecord?: () => LeaveSavedRecord | null;
   onLoadLeaveRecord?: (recordId: string) => LeaveSavedRecord | null;
   onDeleteLeaveRecord?: (recordId: string) => void;
+  onSaveCustodyRecord?: () => CustodySavedRecord | null;
+  onLoadCustodyRecord?: (recordId: string) => CustodySavedRecord | null;
+  onDeleteCustodyRecord?: (recordId: string) => void;
   onAddRooms: (
     numbers: string[],
     type: RoomType,
@@ -294,12 +332,16 @@ export function RoomsTab({
   finalSettlement,
   employeeProfile,
   disbursementApproval,
+  workerTermination,
+  fingerprintDeclaration,
   custodyReceipt,
+  certificates = [],
+  templateImages = {},
   managerArchive,
   accountsArchive = [],
   leaveArchive = [],
+  custodyArchive = [],
   deletedManagerRecords = [],
-  history = [],
   rooms,
   layoutMode = 'mobile',
   activeFinanceTab: controlledFinanceTab,
@@ -313,6 +355,9 @@ export function RoomsTab({
   onChangeCroquisMode,
   sessionToken,
   isGuest,
+  vaultStaffNames,
+  onRefreshVaultStaffNames,
+  onVerifyVaultPassword,
   onSetAccountsRiyalCount,
   onSetAccountsDollarCount,
   onUpdateAccountsSheet,
@@ -335,6 +380,10 @@ export function RoomsTab({
   onClearEmployeeProfile,
   onUpdateDisbursementApproval,
   onClearDisbursementApproval,
+  onUpdateWorkerTermination,
+  onClearWorkerTermination,
+  onUpdateFingerprintDeclaration,
+  onClearFingerprintDeclaration,
   onUpdateCustodyReceipt,
   onUpdateCustodyReceiptRow,
   onAddCustodyReceiptRow,
@@ -345,14 +394,15 @@ export function RoomsTab({
   onRestoreDeletedManagerRecord,
   onPurgeDeletedManagerRecord,
   onClearDeletedManagerRecords,
-  onUndoHistoryEntry,
-  onDeleteHistoryEntry,
   onSaveAccountsRecord,
   onLoadAccountsRecord,
   onDeleteAccountsRecord,
   onSaveLeaveRecord,
   onLoadLeaveRecord,
   onDeleteLeaveRecord,
+  onSaveCustodyRecord,
+  onLoadCustodyRecord,
+  onDeleteCustodyRecord,
   onAddRooms,
   onAddBatchExtractedRooms,
   onNotify,
@@ -376,13 +426,29 @@ export function RoomsTab({
   const [confirmClearSettlement, setConfirmClearSettlement] = useState(false);
   const [confirmClearProfile, setConfirmClearProfile] = useState(false);
   const [confirmClearDisbursement, setConfirmClearDisbursement] = useState(false);
+  const [confirmClearTermination, setConfirmClearTermination] = useState(false);
+  const [confirmClearFingerprint, setConfirmClearFingerprint] = useState(false);
   const [confirmClearCustody, setConfirmClearCustody] = useState(false);
   const [archiveModalOpen, setArchiveModalOpen] = useState(false);
   const [accountsArchiveOpen, setAccountsArchiveOpen] = useState(false);
+  const [openSavePickerSignal, setOpenSavePickerSignal] = useState(0);
   const [leaveArchiveOpen, setLeaveArchiveOpen] = useState(false);
+  const [custodyArchiveOpen, setCustodyArchiveOpen] = useState(false);
   const [deletedLogModalOpen, setDeletedLogModalOpen] = useState(false);
+  const [activeCertId, setActiveCertId] = useState('');
 
-  const deletedLogCount = deletedManagerRecords.length + history.length;
+  const effectiveCertId = useMemo(() => {
+    if (activeCertId && certificates.some((c) => c.id === activeCertId)) {
+      return activeCertId;
+    }
+    return certificates[0]?.id || '';
+  }, [activeCertId, certificates]);
+  const activeCertificate = useMemo(
+    () => certificates.find((c) => c.id === effectiveCertId) || certificates[0] || null,
+    [certificates, effectiveCertId]
+  );
+
+  const deletedLogCount = deletedManagerRecords.length;
 
   const handleSaveCurrentManagerForm = (folder: ManagerRecordFolder) => {
     const saved = onSaveManagerRecord(folder);
@@ -394,11 +460,21 @@ export function RoomsTab({
     }
   };
 
-  const handleSaveAccountsArchive = () => {
-    const saved = onSaveAccountsRecord?.();
+  const handleRequestVaultSaveFromArchive = () => {
+    if (isGuest) {
+      onNotify('وضع الضيف للمشاهدة فقط — سجّل الدخول للتعديل.', 'amber');
+      return;
+    }
+    setAccountsArchiveOpen(false);
+    setActiveFinanceTab('accounts');
+    setOpenSavePickerSignal((prev) => prev + 1);
+  };
+
+  const handleConfirmVaultSave = (staffName: VaultStaffName) => {
+    const saved = onSaveAccountsRecord?.(staffName);
     if (saved) {
       onNotify(
-        `تم حفظ جدول جرد الخزنة (${saved.savedDayName} ${saved.savedDateStr} · ${saved.savedTimeStr})`,
+        `تم حفظ الخزنة باسم "${staffName}" (${saved.savedDayName} ${saved.savedDateStr} · ${saved.savedTimeStr})`,
         'teal'
       );
     }
@@ -409,6 +485,16 @@ export function RoomsTab({
     if (saved) {
       onNotify(
         `تم حفظ طلب الإجازة في مجلد "${saved.applicantName}" (${saved.savedDayName} ${saved.savedDateStr} · ${saved.savedTimeStr})`,
+        'teal'
+      );
+    }
+  };
+
+  const handleSaveCustodyArchive = () => {
+    const saved = onSaveCustodyRecord?.();
+    if (saved) {
+      onNotify(
+        `تم حفظ نموذج استلام العهدة في مجلد "${saved.receiverName}" (${saved.savedDayName} ${saved.savedDateStr} · ${saved.savedTimeStr})`,
         'teal'
       );
     }
@@ -798,6 +884,34 @@ export function RoomsTab({
                 <Banknote className="w-4 h-4 text-[#4BB5A9] shrink-0" />
                 <span>نموذج تعميد بالصرف</span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveManagerSubTab('termination')}
+                aria-pressed={activeManagerSubTab === 'termination'}
+                className={`min-h-[42px] px-4 py-2 rounded-xl border text-xs sm:text-sm font-bold flex items-center gap-2 transition-colors whitespace-nowrap ${
+                  activeManagerSubTab === 'termination'
+                    ? 'border-[#4BB5A9] bg-[#4BB5A9]/20 text-white'
+                    : 'border-white/10 bg-[#0B1211] text-slate-300 hover:text-white hover:border-white/25'
+                }`}
+              >
+                <UserX className="w-4 h-4 text-[#4BB5A9] shrink-0" />
+                <span>إشعار إنهاء خدمات عامل</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveManagerSubTab('fingerprint')}
+                aria-pressed={activeManagerSubTab === 'fingerprint'}
+                className={`min-h-[42px] px-4 py-2 rounded-xl border text-xs sm:text-sm font-bold flex items-center gap-2 transition-colors whitespace-nowrap ${
+                  activeManagerSubTab === 'fingerprint'
+                    ? 'border-[#4BB5A9] bg-[#4BB5A9]/20 text-white'
+                    : 'border-white/10 bg-[#0B1211] text-slate-300 hover:text-white hover:border-white/25'
+                }`}
+              >
+                <Fingerprint className="w-4 h-4 text-[#4BB5A9] shrink-0" />
+                <span>نموذج إقرار إضافة بصمة</span>
+              </button>
             </div>
           </div>
 
@@ -831,7 +945,20 @@ export function RoomsTab({
             </div>
           </div>
 
-          {activeManagerSubTab === 'commencement' ? (
+          {templateImages[`manager:${activeManagerSubTab}`] ? (
+            <CustomTemplateSheetView
+              title={MANAGER_FOLDER_LABELS[activeManagerSubTab]}
+              imageUrl={templateImages[`manager:${activeManagerSubTab}`]}
+              isGuest={isGuest}
+              archiveCount={managerArchive.length}
+              onPrint={() => {
+                window.focus();
+                window.print();
+              }}
+              onSaveArchive={() => handleSaveCurrentManagerForm(activeManagerSubTab)}
+              onOpenArchive={() => setArchiveModalOpen(true)}
+            />
+          ) : activeManagerSubTab === 'commencement' ? (
             <WorkCommencementSheet
               data={workCommencement}
               isGuest={isGuest}
@@ -915,6 +1042,34 @@ export function RoomsTab({
               onSaveArchive={() => handleSaveCurrentManagerForm('disbursement')}
               onOpenArchive={() => setArchiveModalOpen(true)}
             />
+          ) : activeManagerSubTab === 'termination' ? (
+            <WorkerTerminationSheet
+              data={workerTermination}
+              isGuest={isGuest}
+              archiveCount={managerArchive.length}
+              onUpdate={onUpdateWorkerTermination}
+              onRequestClear={() => setConfirmClearTermination(true)}
+              onPrint={() => {
+                window.focus();
+                window.print();
+              }}
+              onSaveArchive={() => handleSaveCurrentManagerForm('termination')}
+              onOpenArchive={() => setArchiveModalOpen(true)}
+            />
+          ) : activeManagerSubTab === 'fingerprint' ? (
+            <FingerprintDeclarationSheet
+              data={fingerprintDeclaration}
+              isGuest={isGuest}
+              archiveCount={managerArchive.length}
+              onUpdate={onUpdateFingerprintDeclaration}
+              onRequestClear={() => setConfirmClearFingerprint(true)}
+              onPrint={() => {
+                window.focus();
+                window.print();
+              }}
+              onSaveArchive={() => handleSaveCurrentManagerForm('fingerprint')}
+              onOpenArchive={() => setArchiveModalOpen(true)}
+            />
           ) : (
             <PurchaseOrderSheet
               purchaseOrder={purchaseOrder}
@@ -935,47 +1090,158 @@ export function RoomsTab({
         </div>
       )
     ) : activeFinanceTab === 'leave' ? (
-      <LeaveRequestSheet
-        leaveRequest={leaveRequest}
-        isGuest={isGuest}
-        archiveCount={leaveArchive.length}
-        onUpdate={onUpdateLeaveRequest}
-        onRequestClear={() => setConfirmClearLeave(true)}
+      templateImages.leave ? (
+        <CustomTemplateSheetView
+          title="طلب إجازة"
+          imageUrl={templateImages.leave}
+          isGuest={isGuest}
+          archiveCount={leaveArchive.length}
+          onPrint={() => {
+            window.focus();
+            window.print();
+          }}
+          onSaveArchive={handleSaveLeaveArchive}
+          onOpenArchive={() => setLeaveArchiveOpen(true)}
+        />
+      ) : (
+        <LeaveRequestSheet
+          leaveRequest={leaveRequest}
+          isGuest={isGuest}
+          archiveCount={leaveArchive.length}
+          onUpdate={onUpdateLeaveRequest}
+          onRequestClear={() => setConfirmClearLeave(true)}
+          onPrint={() => {
+            window.focus();
+            window.print();
+          }}
+          onSaveArchive={handleSaveLeaveArchive}
+          onOpenArchive={() => setLeaveArchiveOpen(true)}
+        />
+      )
+    ) : activeFinanceTab === 'certificates' ? (
+      <CertificatesPermitsSheet
+        certificates={certificates}
+        activeCertId={effectiveCertId}
+        templateImages={templateImages}
+        onSelectCert={setActiveCertId}
         onPrint={() => {
           window.focus();
           window.print();
         }}
-        onSaveArchive={handleSaveLeaveArchive}
-        onOpenArchive={() => setLeaveArchiveOpen(true)}
       />
     ) : activeFinanceTab === 'croquis' ? (
-      <HotelCroquisSheet
-        mode={croquisMode}
-        onModeChange={setCroquisMode}
-        onPrint={() => {
-          window.focus();
-          window.print();
-        }}
-      />
+      templateImages[`croquis:${croquisMode}`] ? (
+        <CustomTemplateSheetView
+          title={
+            croquisMode === 'hajj'
+              ? 'كروكي الحج — فندق سبال بلس'
+              : 'كروكي العمرة — فندق سبال بلس'
+          }
+          imageUrl={templateImages[`croquis:${croquisMode}`]}
+          headerControls={
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setCroquisMode('hajj')}
+                aria-pressed={croquisMode === 'hajj'}
+                className={`inline-flex items-center gap-2.5 px-6 py-2.5 rounded-2xl border text-sm sm:text-base font-bold transition-colors shadow-sm ${
+                  croquisMode === 'hajj'
+                    ? 'border-[#4BB5A9]/80 bg-[#122422] text-white'
+                    : 'border-white/10 bg-[#141918] text-slate-300 hover:border-[#4BB5A9]/40 hover:text-white'
+                }`}
+              >
+                <span
+                  className={`w-2.5 h-2.5 rounded-full ${
+                    croquisMode === 'hajj' ? 'bg-[#4BB5A9]' : 'bg-slate-600'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span>كروكي الحج</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCroquisMode('umrah')}
+                aria-pressed={croquisMode === 'umrah'}
+                className={`inline-flex items-center gap-2.5 px-6 py-2.5 rounded-2xl border text-sm sm:text-base font-bold transition-colors shadow-sm ${
+                  croquisMode === 'umrah'
+                    ? 'border-amber-400/80 bg-[#2B1E11] text-amber-200'
+                    : 'border-white/10 bg-[#141918] text-slate-300 hover:border-amber-400/40 hover:text-white'
+                }`}
+              >
+                <span
+                  className={`w-2.5 h-2.5 rounded-full ${
+                    croquisMode === 'umrah' ? 'bg-[#F3B773]' : 'bg-slate-600'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span>كروكي العمرة</span>
+              </button>
+            </div>
+          }
+          onPrint={() => {
+            window.focus();
+            window.print();
+          }}
+        />
+      ) : (
+        <HotelCroquisSheet
+          mode={croquisMode}
+          onModeChange={setCroquisMode}
+          onPrint={() => {
+            window.focus();
+            window.print();
+          }}
+        />
+      )
     ) : activeFinanceTab === 'custody' ? (
-      <CustodyReceiptSheet
-        data={custodyReceipt}
-        isGuest={isGuest}
-        onUpdate={onUpdateCustodyReceipt}
-        onUpdateRow={onUpdateCustodyReceiptRow}
-        onAddRow={onAddCustodyReceiptRow}
-        onRequestClear={() => setConfirmClearCustody(true)}
-        onPrint={() => {
-          window.focus();
-          window.print();
-        }}
-      />
+      templateImages.custody ? (
+        <CustomTemplateSheetView
+          title="نموذج استلام عهدة"
+          imageUrl={templateImages.custody}
+          isGuest={isGuest}
+          archiveCount={custodyArchive.length}
+          onPrint={() => {
+            window.focus();
+            window.print();
+          }}
+          onSaveArchive={handleSaveCustodyArchive}
+          onOpenArchive={() => setCustodyArchiveOpen(true)}
+        />
+      ) : (
+        <CustodyReceiptSheet
+          data={custodyReceipt}
+          isGuest={isGuest}
+          archiveCount={custodyArchive.length}
+          onUpdate={onUpdateCustodyReceipt}
+          onUpdateRow={onUpdateCustodyReceiptRow}
+          onAddRow={onAddCustodyReceiptRow}
+          onRequestClear={() => setConfirmClearCustody(true)}
+          onPrint={() => {
+            window.focus();
+            window.print();
+          }}
+          onSaveArchive={handleSaveCustodyArchive}
+          onOpenArchive={() => setCustodyArchiveOpen(true)}
+        />
+      )
     ) : (
       <AccountsSheet
         accounts={accounts}
         layoutMode={layoutMode}
         isGuest={isGuest}
         archiveCount={accountsArchive.length}
+        vaultStaffNames={vaultStaffNames}
+        onRefreshVaultStaffNames={onRefreshVaultStaffNames}
+        onVerifyVaultPassword={
+          onVerifyVaultPassword ||
+          (async () => ({
+            ok: false,
+            error: 'خدمة التحقق من كلمة المرور غير متاحة حالياً.',
+          }))
+        }
+        onConfirmSaveVault={handleConfirmVaultSave}
+        openSavePickerSignal={openSavePickerSignal}
         onSetRiyalCount={onSetAccountsRiyalCount}
         onSetDollarCount={onSetAccountsDollarCount}
         onUpdateSheet={onUpdateAccountsSheet}
@@ -984,7 +1250,6 @@ export function RoomsTab({
           window.focus();
           window.print();
         }}
-        onSaveArchive={handleSaveAccountsArchive}
         onOpenArchive={() => setAccountsArchiveOpen(true)}
       />
     );
@@ -1473,6 +1738,25 @@ export function RoomsTab({
 
                 <button
                   type="button"
+                  onClick={() => setActiveFinanceTab('certificates')}
+                  aria-pressed={activeFinanceTab === 'certificates'}
+                  className={`inline-flex items-center gap-2.5 px-6 py-2.5 rounded-2xl border transition-colors shadow-sm ${
+                    activeFinanceTab === 'certificates'
+                      ? 'border-[#4BB5A9]/70 bg-[#122422] text-white'
+                      : 'border-white/10 bg-[#141918] text-slate-300 hover:border-[#4BB5A9]/35 hover:text-white'
+                  }`}
+                >
+                  <span
+                    className={`w-1 h-5 rounded-full ${
+                      activeFinanceTab === 'certificates' ? 'bg-[#4BB5A9]' : 'bg-slate-600'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="text-base sm:text-lg font-bold">الشهادات والتصاريح</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => setActiveFinanceTab('croquis')}
                   aria-pressed={activeFinanceTab === 'croquis'}
                   className={`inline-flex items-center gap-2.5 px-6 py-2.5 rounded-2xl border transition-colors shadow-sm ${
@@ -1684,9 +1968,10 @@ export function RoomsTab({
         <AccountsArchiveModal
           isOpen={accountsArchiveOpen}
           records={accountsArchive}
+          staffNames={vaultStaffNames}
           isGuest={isGuest}
           onClose={() => setAccountsArchiveOpen(false)}
-          onSaveCurrent={handleSaveAccountsArchive}
+          onSaveCurrent={handleRequestVaultSaveFromArchive}
           onOpenRecord={(rec) => {
             const loaded = onLoadAccountsRecord?.(rec.id);
             if (loaded) {
@@ -1793,10 +2078,65 @@ export function RoomsTab({
           onCancel={() => setConfirmClearDisbursement(false)}
         />
 
+        <ConfirmModal
+          isOpen={confirmClearTermination}
+          title="مسح إشعار إنهاء خدمات عامل"
+          description="سيتم مسح جميع بيانات إشعار إنهاء خدمات العامل والتواقيع الحالية. هل تريد المتابعة؟"
+          confirmLabel="نعم، مسح الإشعار"
+          onConfirm={() => {
+            onClearWorkerTermination();
+            onNotify('تم مسح إشعار إنهاء خدمات عامل بالكامل.', 'amber');
+          }}
+          onCancel={() => setConfirmClearTermination(false)}
+        />
+
+        <ConfirmModal
+          isOpen={confirmClearFingerprint}
+          title="مسح نموذج إقرار إضافة بصمة"
+          description="سيتم مسح جميع بيانات نموذج إقرار إضافة بصمة والتواقيع الحالية. هل تريد المتابعة؟"
+          confirmLabel="نعم، مسح النموذج"
+          onConfirm={() => {
+            onClearFingerprintDeclaration();
+            onNotify('تم مسح نموذج إقرار إضافة بصمة بالكامل.', 'amber');
+          }}
+          onCancel={() => setConfirmClearFingerprint(false)}
+        />
+
+        <CustodyArchiveModal
+          isOpen={custodyArchiveOpen}
+          records={custodyArchive}
+          isGuest={isGuest}
+          onClose={() => setCustodyArchiveOpen(false)}
+          onSaveCurrent={handleSaveCustodyArchive}
+          onOpenRecord={(rec) => {
+            const loaded = onLoadCustodyRecord?.(rec.id);
+            if (loaded) {
+              setActiveFinanceTab('custody');
+              onNotify(
+                `تم فتح نموذج استلام العهدة "${loaded.receiverName}" (${loaded.savedDayName} ${loaded.savedDateStr})`,
+                'sky'
+              );
+            }
+          }}
+          onPrintRecord={(rec) => {
+            const loaded = onLoadCustodyRecord?.(rec.id);
+            if (loaded) {
+              setActiveFinanceTab('custody');
+              window.setTimeout(() => {
+                window.focus();
+                window.print();
+              }, 90);
+            }
+          }}
+          onDeleteRecord={(recordId) => {
+            onDeleteCustodyRecord?.(recordId);
+            onNotify('تم حذف نموذج استلام العهدة من الأرشيف.', 'amber');
+          }}
+        />
+
         <ManagerDeletedLogModal
           isOpen={deletedLogModalOpen && isManagerUnlocked}
           deletedRecords={deletedManagerRecords}
-          history={history}
           isGuest={isGuest}
           onClose={() => setDeletedLogModalOpen(false)}
           onRestoreDeletedRecord={(recordId) => {
@@ -1811,14 +2151,7 @@ export function RoomsTab({
           }}
           onClearDeletedRecords={() => {
             onClearDeletedManagerRecords?.();
-            onNotify('تم تفريغ سجل الأرشيف المحذوف.', 'amber');
-          }}
-          onUndoHistoryEntry={(entryId) => {
-            onUndoHistoryEntry?.(entryId);
-            setDeletedLogModalOpen(false);
-          }}
-          onDeleteHistoryEntry={(entryId) => {
-            onDeleteHistoryEntry?.(entryId);
+            onNotify('تم تفريغ سجل محذوفات خاص المدير.', 'amber');
           }}
         />
       </div>
@@ -1826,9 +2159,25 @@ export function RoomsTab({
       {/* Dedicated Black & White Print Output for Active Sheet */}
       <div className="hidden print:block">
         {activeFinanceTab === 'leave' ? (
-          <LeaveRequestPrintSheet leaveRequest={leaveRequest} />
+          templateImages.leave ? (
+            <CustomTemplatePrintSheet title="طلب إجازة" imageUrl={templateImages.leave} />
+          ) : (
+            <LeaveRequestPrintSheet leaveRequest={leaveRequest} />
+          )
+        ) : activeFinanceTab === 'certificates' ? (
+          <CertificatesPermitsPrintSheet
+            title={activeCertificate?.title || 'الشهادات والتصاريح'}
+            imageUrl={
+              activeCertificate ? templateImages[`cert:${activeCertificate.id}`] : undefined
+            }
+          />
         ) : activeFinanceTab === 'manager' && isManagerUnlocked ? (
-          activeManagerSubTab === 'commencement' ? (
+          templateImages[`manager:${activeManagerSubTab}`] ? (
+            <CustomTemplatePrintSheet
+              title={MANAGER_FOLDER_LABELS[activeManagerSubTab]}
+              imageUrl={templateImages[`manager:${activeManagerSubTab}`]}
+            />
+          ) : activeManagerSubTab === 'commencement' ? (
             <WorkCommencementPrintSheet data={workCommencement} />
           ) : activeManagerSubTab === 'completion' ? (
             <WorkCompletionPrintSheet data={workCompletion} />
@@ -1840,13 +2189,31 @@ export function RoomsTab({
             <EmployeeProfilePrintSheet data={employeeProfile} />
           ) : activeManagerSubTab === 'disbursement' ? (
             <DisbursementApprovalPrintSheet data={disbursementApproval} />
+          ) : activeManagerSubTab === 'termination' ? (
+            <WorkerTerminationPrintSheet data={workerTermination} />
+          ) : activeManagerSubTab === 'fingerprint' ? (
+            <FingerprintDeclarationPrintSheet data={fingerprintDeclaration} />
           ) : (
             <PurchaseOrderPrintSheet purchaseOrder={purchaseOrder} />
           )
         ) : activeFinanceTab === 'croquis' ? (
-          <HotelCroquisPrintSheet mode={croquisMode} />
+          templateImages[`croquis:${croquisMode}`] ? (
+            <CustomTemplatePrintSheet
+              title={croquisMode === 'hajj' ? 'كروكي الحج' : 'كروكي العمرة'}
+              imageUrl={templateImages[`croquis:${croquisMode}`]}
+            />
+          ) : (
+            <HotelCroquisPrintSheet mode={croquisMode} />
+          )
         ) : activeFinanceTab === 'custody' ? (
-          <CustodyReceiptPrintSheet data={custodyReceipt} />
+          templateImages.custody ? (
+            <CustomTemplatePrintSheet
+              title="نموذج استلام عهدة"
+              imageUrl={templateImages.custody}
+            />
+          ) : (
+            <CustodyReceiptPrintSheet data={custodyReceipt} />
+          )
         ) : (
           <AccountsPrintSheet accounts={accounts} />
         )}

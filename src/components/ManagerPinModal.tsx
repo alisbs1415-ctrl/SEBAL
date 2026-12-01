@@ -1,19 +1,28 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, Lock, ShieldCheck, X } from 'lucide-react';
+import { Eye, EyeOff, Loader2, Lock, ShieldCheck, X } from 'lucide-react';
 import { normalizeDigits } from '../utils/roomHelpers';
 
 interface ManagerPinModalProps {
   isOpen: boolean;
+  title?: string;
+  subtitle?: string;
+  onVerifyPin: (pin: string) => Promise<{ ok: boolean; error?: string }>;
   onSuccess: () => void;
   onCancel: () => void;
 }
 
-const MANAGER_PIN = '3030';
-
-export function ManagerPinModal({ isOpen, onSuccess, onCancel }: ManagerPinModalProps) {
+export function ManagerPinModal({
+  isOpen,
+  title = 'خاص المدير',
+  subtitle = 'أدخل كلمة السر للدخول إلى طلب الشراء وإقرار مباشرة العمل',
+  onVerifyPin,
+  onSuccess,
+  onCancel,
+}: ManagerPinModalProps) {
   const [pin, setPin] = useState('');
   const [showPin, setShowPin] = useState(false);
   const [error, setError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -21,6 +30,7 @@ export function ManagerPinModal({ isOpen, onSuccess, onCancel }: ManagerPinModal
       setPin('');
       setError('');
       setShowPin(false);
+      setIsSubmitting(false);
       window.setTimeout(() => {
         inputRef.current?.focus();
       }, 40);
@@ -30,34 +40,49 @@ export function ManagerPinModal({ isOpen, onSuccess, onCancel }: ManagerPinModal
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !isSubmitting) {
         onCancel();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onCancel]);
+  }, [isOpen, isSubmitting, onCancel]);
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const clean = normalizeDigits(pin).trim();
-    if (clean === MANAGER_PIN) {
-      setError('');
-      setPin('');
-      onSuccess();
+    if (!clean) {
+      setError('يرجى إدخال كلمة سر خاص المدير.');
+      inputRef.current?.focus();
       return;
     }
-    setError('كلمة السر غير صحيحة — لا يمكن الدخول إلى خاص المدير.');
-    setPin('');
-    inputRef.current?.focus();
+
+    setIsSubmitting(true);
+    setError('');
+    try {
+      const result = await onVerifyPin(clean);
+      if (result.ok) {
+        setError('');
+        setPin('');
+        onSuccess();
+        return;
+      }
+      setError(result.error || 'كلمة السر غير صحيحة — لا يمكن الدخول.');
+      setPin('');
+      inputRef.current?.focus();
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 print:hidden"
-      onClick={onCancel}
+      onClick={() => {
+        if (!isSubmitting) onCancel();
+      }}
       role="dialog"
       aria-modal="true"
       aria-labelledby="manager-pin-title"
@@ -73,18 +98,17 @@ export function ManagerPinModal({ isOpen, onSuccess, onCancel }: ManagerPinModal
             </div>
             <div>
               <h3 id="manager-pin-title" className="text-base font-bold text-white">
-                خاص المدير
+                {title}
               </h3>
-              <p className="text-xs text-slate-400 mt-0.5">
-                أدخل كلمة السر للدخول إلى طلب الشراء وإقرار مباشرة العمل
-              </p>
+              <p className="text-xs text-slate-400 mt-0.5">{subtitle}</p>
             </div>
           </div>
 
           <button
             type="button"
+            disabled={isSubmitting}
             onClick={onCancel}
-            className="min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/5"
+            className="min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/5 disabled:opacity-50"
             aria-label="إغلاق"
           >
             <X className="w-4 h-4" />
@@ -103,13 +127,14 @@ export function ManagerPinModal({ isOpen, onSuccess, onCancel }: ManagerPinModal
                 type={showPin ? 'text' : 'password'}
                 inputMode="numeric"
                 autoComplete="off"
+                disabled={isSubmitting}
                 value={pin}
                 onChange={(e) => {
                   setPin(normalizeDigits(e.target.value));
                   if (error) setError('');
                 }}
                 placeholder="أدخل الرمز السري"
-                className="w-full h-11 px-4 pl-10 rounded-xl bg-[#0B1211] border border-white/15 text-center font-mono-num text-base font-bold tracking-widest text-white placeholder:font-sans placeholder:tracking-normal placeholder:text-xs placeholder:text-slate-500 focus:outline-none focus:border-teal-500"
+                className="w-full h-11 px-4 pl-10 rounded-xl bg-[#0B1211] border border-white/15 text-center font-mono-num text-base font-bold tracking-widest text-white placeholder:font-sans placeholder:tracking-normal placeholder:text-xs placeholder:text-slate-500 focus:outline-none focus:border-teal-500 disabled:opacity-60"
               />
               <button
                 type="button"
@@ -134,17 +159,28 @@ export function ManagerPinModal({ isOpen, onSuccess, onCancel }: ManagerPinModal
           <div className="flex items-center gap-2.5 pt-1">
             <button
               type="button"
+              disabled={isSubmitting}
               onClick={onCancel}
-              className="flex-1 min-h-[42px] px-4 rounded-xl bg-[#0B1211] border border-white/15 text-xs font-bold text-slate-300 hover:text-white transition-colors"
+              className="flex-1 min-h-[42px] px-4 rounded-xl bg-[#0B1211] border border-white/15 text-xs font-bold text-slate-300 hover:text-white transition-colors disabled:opacity-50"
             >
               إلغاء
             </button>
             <button
               type="submit"
-              className="flex-1 min-h-[42px] px-4 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+              disabled={isSubmitting}
+              className="flex-1 min-h-[42px] px-4 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
             >
-              <ShieldCheck className="w-4 h-4" />
-              <span>دخول</span>
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>جاري التحقق...</span>
+                </>
+              ) : (
+                <>
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>دخول</span>
+                </>
+              )}
             </button>
           </div>
         </form>

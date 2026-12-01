@@ -1,24 +1,32 @@
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
+  ArrowRight,
   Calendar,
   Check,
+  CheckCircle2,
   ChevronUp,
   Clock,
   DollarSign,
+  KeyRound,
+  Loader2,
   Printer,
   Save,
   Trash2,
+  X,
 } from 'lucide-react';
 import type {
   AccountsDollarDenom,
   AccountsRiyalDenom,
   AccountsSheetData,
+  HotelRiyalBreakdowns,
   LayoutMode,
+  LinkedHotelKey,
 } from '../types/hotel';
 import {
   ACCOUNTS_DOLLAR_DENOMS,
   ACCOUNTS_RIYAL_DENOMS,
+  VAULT_SAVE_STAFF_NAMES,
   formatSavedDateTimeWithDay,
   getTodaySheetDate,
   normalizeDigits,
@@ -29,6 +37,14 @@ interface AccountsSheetProps {
   layoutMode?: LayoutMode;
   isGuest?: boolean;
   archiveCount?: number;
+  vaultStaffNames?: string[];
+  onRefreshVaultStaffNames?: () => Promise<string[]>;
+  onVerifyVaultPassword?: (
+    staffName: string,
+    password: string
+  ) => Promise<{ ok: boolean; staffName?: string; error?: string }>;
+  onConfirmSaveVault?: (staffName: string) => void;
+  openSavePickerSignal?: number;
   onSetRiyalCount: (denom: AccountsRiyalDenom, count: number) => void;
   onSetDollarCount: (denom: AccountsDollarDenom, count: number) => void;
   onUpdateSheet: (
@@ -36,6 +52,7 @@ interface AccountsSheetProps {
       Pick<
         AccountsSheetData,
         | 'date'
+        | 'riyalCounts'
         | 'dollarRate'
         | 'sebalAlmasy'
         | 'sebal'
@@ -43,6 +60,8 @@ interface AccountsSheetProps {
         | 'insurance'
         | 'accounts'
         | 'signature'
+        | 'linkedHotel'
+        | 'hotelRiyalBreakdowns'
       >
     >
   ) => void;
@@ -135,26 +154,33 @@ export function useAccountsTotals(accounts: AccountsSheetData) {
   }, [accounts]);
 }
 
-type LinkedHotelKey = 'sebalPlus' | 'sebalAlmasy' | 'sebal';
-
-const LINKED_HOTEL_STORAGE_KEY = 'sebal_accounts_linked_hotel_v1';
-
 const LINKED_HOTEL_OPTIONS: ReadonlyArray<{ key: LinkedHotelKey; label: string }> = [
   { key: 'sebalPlus', label: 'سبال بلس' },
   { key: 'sebalAlmasy', label: 'سبال الماسي' },
   { key: 'sebal', label: 'سبال' },
 ];
 
-function loadSavedLinkedHotel(): LinkedHotelKey | null {
-  try {
-    const val = localStorage.getItem(LINKED_HOTEL_STORAGE_KEY);
-    if (val === 'sebalPlus' || val === 'sebalAlmasy' || val === 'sebal') {
-      return val;
-    }
-  } catch {
-    // ignore
+function createZeroRiyalCounts(): Record<AccountsRiyalDenom, number> {
+  return {
+    500: 0,
+    200: 0,
+    100: 0,
+    50: 0,
+    20: 0,
+    10: 0,
+    5: 0,
+    2: 0,
+    1: 0,
+  };
+}
+
+function computeRiyalMapTotal(counts?: Partial<Record<AccountsRiyalDenom, number>>): number {
+  if (!counts) return 0;
+  let total = 0;
+  for (const d of ACCOUNTS_RIYAL_DENOMS) {
+    total += d * (counts[d] || 0);
   }
-  return null;
+  return total;
 }
 
 const ACCOUNTS_FIELD_ORDER: readonly string[] = [
@@ -172,6 +198,11 @@ export function AccountsSheet({
   layoutMode = 'mobile',
   isGuest,
   archiveCount = 0,
+  vaultStaffNames,
+  onRefreshVaultStaffNames,
+  onVerifyVaultPassword,
+  onConfirmSaveVault,
+  openSavePickerSignal = 0,
   onSetRiyalCount,
   onSetDollarCount,
   onUpdateSheet,
@@ -188,22 +219,158 @@ export function AccountsSheet({
   const todayDate = useTodayDateString();
   const liveStamp = useLiveDateTimeStamp();
   const [rateInput, setRateInput] = useState(String(totals.dollarRate));
-  const [linkedHotel, setLinkedHotel] = useState<LinkedHotelKey | null>(() => loadSavedLinkedHotel());
+  const linkedHotel: LinkedHotelKey | null = accounts.linkedHotel ?? null;
   const [hotelMenuOpen, setHotelMenuOpen] = useState(false);
   const hotelMenuRef = useRef<HTMLDivElement | null>(null);
   const fieldRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
-  useEffect(() => {
-    try {
-      if (linkedHotel) {
-        localStorage.setItem(LINKED_HOTEL_STORAGE_KEY, linkedHotel);
-      } else {
-        localStorage.removeItem(LINKED_HOTEL_STORAGE_KEY);
-      }
-    } catch {
-      // ignore
+  // Inline Vault Save inside Signature & Date box
+  const [saveStep, setSaveStep] = useState<'closed' | 'names' | 'password'>('closed');
+  const [selectedStaffName, setSelectedStaffName] = useState<string | null>(null);
+  const [staffPassword, setStaffPassword] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [isVerifyingSave, setIsVerifyingSave] = useState(false);
+  const [verifiedSavePair, setVerifiedSavePair] = useState<{
+    name: string;
+    pass: string;
+    canonicalName: string;
+  } | null>(null);
+
+  const availableStaffNames =
+    vaultStaffNames && vaultStaffNames.length > 0 ? vaultStaffNames : [...VAULT_SAVE_STAFF_NAMES];
+  const canUseInlineVaultSave = Boolean(onConfirmSaveVault && onVerifyVaultPassword);
+  const onRefreshRef = useRef(onRefreshVaultStaffNames);
+  onRefreshRef.current = onRefreshVaultStaffNames;
+
+  const openInlineVaultNames = () => {
+    if (isGuest) return;
+    if (!canUseInlineVaultSave) {
+      onSaveArchive?.();
+      return;
     }
-  }, [linkedHotel]);
+    setSaveStep('names');
+    setSelectedStaffName(null);
+    setStaffPassword('');
+    setSaveError('');
+    setIsVerifyingSave(false);
+    setVerifiedSavePair(null);
+    void onRefreshRef.current?.();
+  };
+
+  const closeInlineVaultSave = () => {
+    setSaveStep('closed');
+    setSelectedStaffName(null);
+    setStaffPassword('');
+    setSaveError('');
+    setIsVerifyingSave(false);
+    setVerifiedSavePair(null);
+  };
+
+  useEffect(() => {
+    if (openSavePickerSignal > 0 && !isGuest && canUseInlineVaultSave) {
+      setSaveStep('names');
+      setSelectedStaffName(null);
+      setStaffPassword('');
+      setSaveError('');
+      setIsVerifyingSave(false);
+      setVerifiedSavePair(null);
+      void onRefreshRef.current?.();
+    }
+  }, [openSavePickerSignal, isGuest, canUseInlineVaultSave]);
+
+  const normalizedStaffPass = normalizeDigits(staffPassword).trim();
+
+  useEffect(() => {
+    if (
+      saveStep !== 'password' ||
+      !selectedStaffName ||
+      !normalizedStaffPass ||
+      !onVerifyVaultPassword
+    ) {
+      setVerifiedSavePair(null);
+      setIsVerifyingSave(false);
+      return;
+    }
+
+    if (
+      verifiedSavePair &&
+      verifiedSavePair.name === selectedStaffName &&
+      verifiedSavePair.pass === normalizedStaffPass
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setIsVerifyingSave(true);
+      try {
+        const res = await onVerifyVaultPassword(selectedStaffName, normalizedStaffPass);
+        if (cancelled) return;
+        if (res.ok) {
+          setVerifiedSavePair({
+            name: selectedStaffName,
+            pass: normalizedStaffPass,
+            canonicalName: res.staffName || selectedStaffName,
+          });
+          setSaveError('');
+        } else {
+          setVerifiedSavePair(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setIsVerifyingSave(false);
+        }
+      }
+    }, 220);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [saveStep, selectedStaffName, normalizedStaffPass, onVerifyVaultPassword, verifiedSavePair]);
+
+  const isInlinePasswordMatched = Boolean(
+    selectedStaffName &&
+      verifiedSavePair &&
+      verifiedSavePair.name === selectedStaffName &&
+      verifiedSavePair.pass === normalizedStaffPass
+  );
+
+  const handlePickStaffName = (name: string) => {
+    setSelectedStaffName(name);
+    setSaveStep('password');
+    setStaffPassword('');
+    setSaveError('');
+    setVerifiedSavePair(null);
+  };
+
+  const handleConfirmInlineVaultSave = async () => {
+    if (!selectedStaffName || !onConfirmSaveVault || !onVerifyVaultPassword) return;
+    if (!normalizedStaffPass) {
+      setSaveError(`أدخل كلمة مرور ${selectedStaffName}`);
+      return;
+    }
+    if (isInlinePasswordMatched && verifiedSavePair) {
+      const targetName = verifiedSavePair.canonicalName;
+      closeInlineVaultSave();
+      onConfirmSaveVault(targetName);
+      return;
+    }
+    setIsVerifyingSave(true);
+    setSaveError('');
+    try {
+      const res = await onVerifyVaultPassword(selectedStaffName, normalizedStaffPass);
+      if (res.ok) {
+        const targetName = res.staffName || selectedStaffName;
+        closeInlineVaultSave();
+        onConfirmSaveVault(targetName);
+        return;
+      }
+      setSaveError(res.error || 'كلمة المرور غير صحيحة');
+    } finally {
+      setIsVerifyingSave(false);
+    }
+  };
 
   useEffect(() => {
     if (!hotelMenuOpen) return;
@@ -223,24 +390,113 @@ export function AccountsSheet({
     };
   }, [hotelMenuOpen]);
 
-  const handleSelectLinkedHotel = (hotel: LinkedHotelKey | null) => {
-    setLinkedHotel(hotel);
+  const handleSelectLinkedHotel = (targetHotel: LinkedHotelKey | null) => {
     setHotelMenuOpen(false);
-    if (hotel && !isGuest && totals.riyalTotal > 0) {
-      onUpdateSheet({ [hotel]: totals.riyalTotal });
+    if (isGuest) return;
+
+    const existingBreakdowns: HotelRiyalBreakdowns = {
+      ...(accounts.hotelRiyalBreakdowns || {}),
+    };
+    const currentCounts: Record<AccountsRiyalDenom, number> = {
+      ...createZeroRiyalCounts(),
+      ...accounts.riyalCounts,
+    };
+    const currentTotal = computeRiyalMapTotal(currentCounts);
+
+    if (targetHotel === null) {
+      if (linkedHotel && currentTotal > 0) {
+        existingBreakdowns[linkedHotel] = currentCounts;
+      }
+      onUpdateSheet({
+        linkedHotel: null,
+        hotelRiyalBreakdowns: existingBreakdowns,
+      });
+      return;
     }
+
+    if (linkedHotel === targetHotel) {
+      if (currentTotal > 0) {
+        existingBreakdowns[targetHotel] = currentCounts;
+        onUpdateSheet({
+          hotelRiyalBreakdowns: existingBreakdowns,
+          [targetHotel]: currentTotal,
+        });
+      }
+      return;
+    }
+
+    // Preserve previous linked hotel's denomination counts if non-zero
+    if (linkedHotel) {
+      if (currentTotal > 0) {
+        existingBreakdowns[linkedHotel] = currentCounts;
+      }
+    } else if (currentTotal > 0) {
+      // First hotel selected after counting Riyals: save breakdown to targetHotel & fill its total
+      existingBreakdowns[targetHotel] = currentCounts;
+      onUpdateSheet({
+        linkedHotel: targetHotel,
+        hotelRiyalBreakdowns: existingBreakdowns,
+        [targetHotel]: currentTotal,
+      });
+      return;
+    }
+
+    // Load saved breakdown for targetHotel if it exists (> 0); otherwise zero Riyal inputs for a fresh count WITHOUT zeroing the hotel's amount cell
+    const savedTarget = existingBreakdowns[targetHotel];
+    const savedTargetTotal = computeRiyalMapTotal(savedTarget);
+
+    if (savedTarget && savedTargetTotal > 0) {
+      onUpdateSheet({
+        linkedHotel: targetHotel,
+        riyalCounts: { ...createZeroRiyalCounts(), ...savedTarget },
+        hotelRiyalBreakdowns: existingBreakdowns,
+        [targetHotel]: savedTargetTotal,
+      });
+    } else {
+      onUpdateSheet({
+        linkedHotel: targetHotel,
+        riyalCounts: createZeroRiyalCounts(),
+        hotelRiyalBreakdowns: existingBreakdowns,
+      });
+    }
+  };
+
+  const handleResetCurrentRiyalCounts = () => {
+    setHotelMenuOpen(false);
+    if (isGuest) return;
+    const nextBreakdowns: HotelRiyalBreakdowns = {
+      ...(accounts.hotelRiyalBreakdowns || {}),
+    };
+    if (linkedHotel) {
+      delete nextBreakdowns[linkedHotel];
+    }
+    onUpdateSheet({
+      riyalCounts: createZeroRiyalCounts(),
+      hotelRiyalBreakdowns: nextBreakdowns,
+    });
   };
 
   const handleRiyalDenomCountChange = (rDenom: AccountsRiyalDenom, rawCount: number) => {
     const safeCount = Number.isFinite(rawCount) && rawCount >= 0 ? Math.floor(rawCount) : 0;
-    onSetRiyalCount(rDenom, safeCount);
+    const nextCounts: Record<AccountsRiyalDenom, number> = {
+      ...createZeroRiyalCounts(),
+      ...accounts.riyalCounts,
+      [rDenom]: safeCount,
+    };
+    const nextRiyalTotal = computeRiyalMapTotal(nextCounts);
+
     if (linkedHotel && !isGuest) {
-      let nextRiyalTotal = 0;
-      for (const d of ACCOUNTS_RIYAL_DENOMS) {
-        const c = d === rDenom ? safeCount : accounts.riyalCounts[d] || 0;
-        nextRiyalTotal += d * c;
-      }
-      onUpdateSheet({ [linkedHotel]: nextRiyalTotal });
+      const nextBreakdowns: HotelRiyalBreakdowns = {
+        ...(accounts.hotelRiyalBreakdowns || {}),
+        [linkedHotel]: nextCounts,
+      };
+      onUpdateSheet({
+        riyalCounts: nextCounts,
+        hotelRiyalBreakdowns: nextBreakdowns,
+        [linkedHotel]: nextRiyalTotal,
+      });
+    } else {
+      onSetRiyalCount(rDenom, safeCount);
     }
   };
 
@@ -411,6 +667,130 @@ export function AccountsSheet({
       );
     }
 
+    if (rowIdx === 4 && saveStep !== 'closed') {
+      return (
+        <td
+          colSpan={2}
+          rowSpan={5}
+          className={`border border-emerald-400/45 ${mutedCellBg} p-1.5 align-middle print:hidden`}
+        >
+          {saveStep === 'names' ? (
+            <div className="flex flex-col justify-between gap-1.5 h-full">
+              <div className="flex items-center justify-between gap-1 px-0.5">
+                <span className="text-[10px] font-extrabold text-emerald-300 truncate">
+                  اختر الاسم
+                </span>
+                <button
+                  type="button"
+                  onClick={closeInlineVaultSave}
+                  aria-label="إغلاق"
+                  className="p-0.5 rounded text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-1">
+                {availableStaffNames.map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    onClick={() => handlePickStaffName(name)}
+                    className="min-h-[30px] px-1.5 py-1 rounded-lg bg-[#0B1211] hover:bg-emerald-500/20 border border-white/15 hover:border-emerald-400/60 text-white text-[11px] font-bold truncate transition-colors"
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col justify-center gap-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSaveStep('names');
+                    setStaffPassword('');
+                    setSaveError('');
+                    setVerifiedSavePair(null);
+                  }}
+                  className="inline-flex items-center gap-0.5 text-[10px] font-bold text-slate-300 hover:text-white"
+                >
+                  <ArrowRight className="w-3 h-3 text-[#4BB5A9]" />
+                  <span>الأسماء</span>
+                </button>
+                <span className="text-[11px] font-extrabold text-[#4BB5A9] truncate">
+                  {selectedStaffName}
+                </span>
+                <button
+                  type="button"
+                  onClick={closeInlineVaultSave}
+                  aria-label="إلغاء"
+                  className="p-0.5 rounded text-slate-400 hover:text-white hover:bg-white/10"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="relative">
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoFocus
+                  value={staffPassword}
+                  onChange={(e) => {
+                    setStaffPassword(e.target.value);
+                    setSaveError('');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleConfirmInlineVaultSave();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      closeInlineVaultSave();
+                    }
+                  }}
+                  placeholder={`كلمة مرور ${selectedStaffName || ''}`}
+                  aria-label={`كلمة مرور ${selectedStaffName || ''}`}
+                  className="w-full h-8 px-2 rounded-lg bg-[#0B1211] border border-white/20 text-center font-mono-num text-xs font-bold text-white placeholder:font-sans placeholder:text-[10px] placeholder:text-slate-500 focus:outline-none focus:border-[#4BB5A9]"
+                />
+                {isVerifyingSave && (
+                  <Loader2 className="w-3 h-3 animate-spin text-slate-400 absolute left-1.5 top-1/2 -translate-y-1/2" />
+                )}
+              </div>
+
+              {saveError && (
+                <div className="text-[10px] font-bold text-rose-300 leading-tight">
+                  {saveError}
+                </div>
+              )}
+
+              {isInlinePasswordMatched ? (
+                <button
+                  type="button"
+                  onClick={() => void handleConfirmInlineVaultSave()}
+                  className="w-full min-h-[32px] px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-extrabold flex items-center justify-center gap-1 transition-colors"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>حفظ الخزنة</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleConfirmInlineVaultSave()}
+                  disabled={isVerifyingSave || !normalizedStaffPass}
+                  className="w-full min-h-[30px] px-2 py-1 rounded-lg bg-teal-600/25 hover:bg-teal-600/40 disabled:opacity-45 border border-teal-400/40 text-teal-200 text-[10px] font-bold flex items-center justify-center gap-1 transition-colors"
+                >
+                  <KeyRound className="w-3 h-3 shrink-0" />
+                  <span>تأكيد</span>
+                </button>
+              )}
+            </div>
+          )}
+        </td>
+      );
+    }
+
     if (rowIdx === 4) {
       return (
         <td
@@ -437,6 +817,10 @@ export function AccountsSheet({
       );
     }
 
+    if (rowIdx === 6 && saveStep !== 'closed') {
+      return null;
+    }
+
     if (rowIdx === 6) {
       return (
         <td
@@ -461,15 +845,15 @@ export function AccountsSheet({
               <Clock className="w-3 h-3 shrink-0" />
               <span>{liveStamp.timeStr}</span>
             </div>
-            {onSaveArchive && (
+            {(canUseInlineVaultSave || onSaveArchive) && (
               <button
                 type="button"
-                onClick={onSaveArchive}
+                onClick={openInlineVaultNames}
                 disabled={isGuest}
                 className="w-full min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 disabled:opacity-50 disabled:pointer-events-none border border-emerald-400/50 text-emerald-200 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
               >
                 <Save className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-                <span>حفظ الجدول</span>
+                <span>حفظ الخزنة</span>
               </button>
             )}
           </div>
@@ -852,13 +1236,16 @@ export function AccountsSheet({
                       <div
                         role="listbox"
                         aria-label="اختيار الفندق لمجموع الريال"
-                        className="absolute bottom-full right-0 mb-1.5 w-44 rounded-xl border border-white/20 bg-[#121C1B] shadow-2xl p-1.5 z-40 space-y-1 text-right"
+                        className="absolute bottom-full right-0 mb-1.5 w-52 rounded-xl border border-white/20 bg-[#121C1B] shadow-2xl p-1.5 z-40 space-y-1 text-right"
                       >
                         <div className="px-2 py-1 text-[10px] font-bold text-slate-400 border-b border-white/10">
-                          ترحيل مجموع الريال إلى:
+                          حفظ وفرز مجموع الريال إلى:
                         </div>
                         {LINKED_HOTEL_OPTIONS.map((opt) => {
                           const isSelected = linkedHotel === opt.key;
+                          const savedBreakdownTotal = computeRiyalMapTotal(
+                            accounts.hotelRiyalBreakdowns?.[opt.key]
+                          );
                           return (
                             <button
                               key={opt.key}
@@ -872,19 +1259,39 @@ export function AccountsSheet({
                                   : 'text-slate-200 hover:bg-white/10'
                               }`}
                             >
-                              <span>{opt.label}</span>
-                              {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                              <span className="truncate">{opt.label}</span>
+                              <span className="flex items-center gap-1.5 shrink-0">
+                                {savedBreakdownTotal > 0 && (
+                                  <span className="font-mono-num text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-slate-200">
+                                    {formatNumberClean(savedBreakdownTotal)}
+                                  </span>
+                                )}
+                                {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                              </span>
                             </button>
                           );
                         })}
-                        {linkedHotel && (
-                          <button
-                            type="button"
-                            onClick={() => handleSelectLinkedHotel(null)}
-                            className="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-rose-300 hover:bg-rose-500/15 border-t border-white/10 mt-1 text-center transition-colors"
-                          >
-                            إلغاء الربط (يدوي فقط)
-                          </button>
+                        {(totals.riyalTotal > 0 || linkedHotel) && (
+                          <div className="border-t border-white/10 pt-1 mt-1 space-y-1">
+                            {totals.riyalTotal > 0 && (
+                              <button
+                                type="button"
+                                onClick={handleResetCurrentRiyalCounts}
+                                className="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-amber-300 hover:bg-amber-500/15 text-center transition-colors"
+                              >
+                                تصفير فئات الريال (عدّ جديد)
+                              </button>
+                            )}
+                            {linkedHotel && (
+                              <button
+                                type="button"
+                                onClick={() => handleSelectLinkedHotel(null)}
+                                className="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-rose-300 hover:bg-rose-500/15 text-center transition-colors"
+                              >
+                                إلغاء الربط (يدوي فقط)
+                              </button>
+                            )}
+                          </div>
                         )}
                       </div>
                     )}
@@ -925,31 +1332,125 @@ export function AccountsSheet({
           </table>
         </div>
 
-        {/* Mobile-friendly bottom Save strip with Day, Date, and Time (hidden on print) */}
-        {onSaveArchive && (
+        {/* Mobile-friendly bottom Save strip with Day, Date, Time & Inline Names (hidden on print) */}
+        {(canUseInlineVaultSave || onSaveArchive) && (
           <div
-            className={`${warmBarBg} px-4 py-2.5 border-t border-white/15 flex flex-wrap items-center justify-between gap-2.5 sm:hidden print:hidden`}
+            className={`${warmBarBg} px-4 py-2.5 border-t border-white/15 sm:hidden print:hidden`}
           >
-            <div className="flex items-center gap-2 text-xs text-slate-200">
-              <span className="font-bold text-teal-300">{liveStamp.dayName}</span>
-              <span className="text-slate-500">·</span>
-              <span dir="ltr" className="font-mono-num font-bold">
-                {liveStamp.dateStr}
-              </span>
-              <span className="text-slate-500">·</span>
-              <span dir="ltr" className="font-mono-num text-sky-300 font-semibold">
-                {liveStamp.timeStr}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={onSaveArchive}
-              disabled={isGuest}
-              className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 disabled:opacity-50 disabled:pointer-events-none border border-emerald-400/50 text-emerald-200 text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap"
-            >
-              <Save className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-              <span>حفظ الجدول</span>
-            </button>
+            {saveStep === 'closed' ? (
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2 text-xs text-slate-200">
+                  <span className="font-bold text-teal-300">{liveStamp.dayName}</span>
+                  <span className="text-slate-500">·</span>
+                  <span dir="ltr" className="font-mono-num font-bold">
+                    {liveStamp.dateStr}
+                  </span>
+                  <span className="text-slate-500">·</span>
+                  <span dir="ltr" className="font-mono-num text-sky-300 font-semibold">
+                    {liveStamp.timeStr}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={openInlineVaultNames}
+                  disabled={isGuest}
+                  className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 disabled:opacity-50 disabled:pointer-events-none border border-emerald-400/50 text-emerald-200 text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  <Save className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                  <span>حفظ الخزنة</span>
+                </button>
+              </div>
+            ) : saveStep === 'names' ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-extrabold text-emerald-300">
+                    اختر الاسم لحفظ الخزنة
+                  </span>
+                  <button
+                    type="button"
+                    onClick={closeInlineVaultSave}
+                    className="px-2 py-1 rounded-lg bg-white/5 text-xs font-bold text-slate-300"
+                  >
+                    إلغاء
+                  </button>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {availableStaffNames.map((name) => (
+                    <button
+                      key={name}
+                      type="button"
+                      onClick={() => handlePickStaffName(name)}
+                      className="min-h-[36px] px-2 py-1.5 rounded-xl bg-[#0B1211] hover:bg-emerald-500/20 border border-white/15 text-xs font-bold text-white truncate"
+                    >
+                      {name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSaveStep('names');
+                      setStaffPassword('');
+                      setSaveError('');
+                      setVerifiedSavePair(null);
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-bold text-slate-300"
+                  >
+                    <ArrowRight className="w-3.5 h-3.5 text-[#4BB5A9]" />
+                    <span>الأسماء</span>
+                  </button>
+                  <span className="text-xs font-extrabold text-[#4BB5A9]">
+                    {selectedStaffName}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={closeInlineVaultSave}
+                    className="px-2 py-1 rounded-lg bg-white/5 text-xs font-bold text-slate-300"
+                  >
+                    إلغاء
+                  </button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    value={staffPassword}
+                    onChange={(e) => {
+                      setStaffPassword(e.target.value);
+                      setSaveError('');
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleConfirmInlineVaultSave();
+                      }
+                    }}
+                    placeholder={`كلمة مرور ${selectedStaffName || ''}`}
+                    className="flex-1 h-10 px-3 rounded-xl bg-[#0B1211] border border-white/20 text-center font-mono-num text-sm font-bold text-white placeholder:font-sans placeholder:text-xs placeholder:text-slate-500 focus:outline-none focus:border-[#4BB5A9]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleConfirmInlineVaultSave()}
+                    disabled={isVerifyingSave || !normalizedStaffPass}
+                    className={`min-h-[40px] px-3.5 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                      isInlinePasswordMatched
+                        ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                        : 'bg-teal-600/30 border border-teal-400/50 text-teal-100 disabled:opacity-45'
+                    }`}
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>{isInlinePasswordMatched ? 'حفظ الخزنة' : 'تأكيد'}</span>
+                  </button>
+                </div>
+                {saveError && (
+                  <div className="text-xs font-bold text-rose-300 text-center">{saveError}</div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -979,9 +1480,16 @@ export function AccountsSheet({
 /**
  * Clean black-and-white Excel-style print layout mirroring the attached spreadsheet photo.
  */
-export function AccountsPrintSheet({ accounts }: { accounts: AccountsSheetData }) {
+export function AccountsPrintSheet({
+  accounts,
+  displayDate,
+}: {
+  accounts: AccountsSheetData;
+  displayDate?: string;
+}) {
   const totals = useAccountsTotals(accounts);
   const todayDate = useTodayDateString();
+  const shownDate = displayDate || todayDate;
 
   const leftRows: Array<{ label: string; value: string }> = [
     { label: 'سبال بلس', value: formatNumberClean(accounts.sebalPlus || 0) },
@@ -996,7 +1504,7 @@ export function AccountsPrintSheet({ accounts }: { accounts: AccountsSheetData }
     <div dir="rtl" className="w-full bg-white text-black p-2">
       {/* Top centered automatic today's date matching screenshot */}
       <div className="text-center font-mono-num text-xl font-bold mb-3 tracking-wide">
-        {todayDate}
+        {shownDate}
       </div>
 
       {/* Unified RTL spreadsheet table matching the exact column layout */}

@@ -1,4 +1,5 @@
 import {
+  Award,
   Building2,
   CalendarDays,
   ClipboardList,
@@ -88,6 +89,17 @@ export function LaptopSidebar({
       isActive: activeTab === 'rooms' && activeFinanceTab === 'leave',
       onClick: () => {
         onSelectFinanceTab('leave');
+        onSelectTab('rooms');
+        onCloseMobile();
+      },
+    },
+    {
+      id: 'certificates',
+      label: 'الشهادات والتصاريح',
+      icon: Award,
+      isActive: activeTab === 'rooms' && activeFinanceTab === 'certificates',
+      onClick: () => {
+        onSelectFinanceTab('certificates');
         onSelectTab('rooms');
         onCloseMobile();
       },

@@ -3,12 +3,15 @@ import type {
   AccountsRiyalDenom,
   AccountsSavedRecord,
   AccountsSheetData,
+  CertificatePermitItem,
   CustodyReceiptData,
   CustodyReceiptRow,
+  CustodySavedRecord,
   DenominationValue,
   DisbursementApprovalData,
   EmployeeProfileData,
   FinalSettlementData,
+  FingerprintDeclarationData,
   LeaveRequestData,
   LeaveSavedRecord,
   LeaveType,
@@ -23,6 +26,7 @@ import type {
   VaultCounts,
   WorkCommencementData,
   WorkCompletionData,
+  WorkerTerminationData,
 } from '../types/hotel';
 
 export const DENOMINATIONS: readonly DenominationValue[] = [500, 200, 100, 50, 20, 10, 5, 1];
@@ -395,6 +399,341 @@ export function createEmptyDisbursementApproval(): DisbursementApprovalData {
   };
 }
 
+export function createEmptyWorkerTermination(): WorkerTerminationData {
+  return {
+    employeeName: '',
+    idNumber: '',
+    jobTitle: '',
+    lastWorkDate: '',
+    supervisorSignature: '',
+    timeKeeperSignature: '',
+    hotelManagerSignature: '',
+    hrSignature: '',
+  };
+}
+
+export function createEmptyFingerprintDeclaration(): FingerprintDeclarationData {
+  return {
+    employeeName: '',
+    civilRegistry: '',
+    missedCheckIn: false,
+    checkInTime: '',
+    missedCheckOut: false,
+    checkOutTime: '',
+    permissionExcuse: false,
+    dayName: '',
+    date: '',
+    reason: '',
+    employeeSignature: '',
+    directManagerName: '',
+    directManagerSignature: '',
+    hrUnitManagerName: '',
+    hrUnitManagerSignature: '',
+    adminEfficiencyManagerName: '',
+    adminEfficiencyManagerSignature: '',
+  };
+}
+
+export function createDefaultCertificates(): CertificatePermitItem[] {
+  return [
+    { id: 'cert_tourism', title: 'ترخيص وزارة السياحة' },
+    { id: 'cert_civil_defense', title: 'شهادة الدفاع المدني' },
+    { id: 'cert_municipality', title: 'رخصة البلدية' },
+    { id: 'cert_commercial', title: 'السجل التجاري' },
+    { id: 'cert_hajj_housing', title: 'تصريح إسكان الحجاج' },
+  ];
+}
+
+const SAFE_IMAGE_DATA_URL_REGEX =
+  /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i;
+
+export function sanitizeSafeTemplateImageUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 3_500_000) return '';
+  return SAFE_IMAGE_DATA_URL_REGEX.test(trimmed) ? trimmed : '';
+}
+
+export const TEMPLATE_KEY_LABELS: Record<string, string> = {
+  'manager:purchase': 'خاص المدير · طلب الشراء',
+  'manager:commencement': 'خاص المدير · إقرار مباشرة العمل',
+  'manager:completion': 'خاص المدير · نموذج إنجاز عمل',
+  'manager:deduction': 'خاص المدير · إشعار خصم راتب',
+  'manager:settlement': 'خاص المدير · إشعار مخالصة نهائية',
+  'manager:profile': 'خاص المدير · نموذج تعريف بالموظف',
+  'manager:disbursement': 'خاص المدير · نموذج تعميد بالصرف',
+  'manager:termination': 'خاص المدير · إشعار إنهاء خدمات عامل',
+  'manager:fingerprint': 'خاص المدير · نموذج إقرار إضافة بصمة',
+  leave: 'طلب إجازة',
+  'croquis:hajj': 'كروكي الفندق · كروكي الحج',
+  'croquis:umrah': 'كروكي الفندق · كروكي العمرة',
+  custody: 'نموذج استلام عهدة',
+};
+
+export function getTemplateDisplayLabel(
+  key: string,
+  certificates?: CertificatePermitItem[]
+): string {
+  if (TEMPLATE_KEY_LABELS[key]) return TEMPLATE_KEY_LABELS[key];
+  if (key.startsWith('cert:')) {
+    const certId = key.slice(5);
+    const found = (certificates || []).find((c) => c.id === certId);
+    return found ? `الشهادات والتصاريح · ${found.title}` : 'الشهادات والتصاريح';
+  }
+  return key;
+}
+
+function trimWhiteBordersFromCanvas(sourceCanvas: HTMLCanvasElement): HTMLCanvasElement {
+  const w = sourceCanvas.width;
+  const h = sourceCanvas.height;
+  if (w < 4 || h < 4) return sourceCanvas;
+  const ctx = sourceCanvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return sourceCanvas;
+
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const data = imgData.data;
+
+  let minX = w;
+  let minY = h;
+  let maxX = -1;
+  let maxY = -1;
+
+  // Detect any pixel noticeably darker than pure white background
+  const threshold = 245;
+  for (let y = 0; y < h; y++) {
+    const rowOffset = y * w * 4;
+    for (let x = 0; x < w; x++) {
+      const i = rowOffset + x * 4;
+      const a = data[i + 3];
+      if (a === 0) continue;
+      if (data[i] < threshold || data[i + 1] < threshold || data[i + 2] < threshold) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  if (maxX < minX || maxY < minY) {
+    return sourceCanvas;
+  }
+
+  // Keep a tiny 2px guard so outer document borders are never clipped
+  const pad = 2;
+  const cropX = Math.max(0, minX - pad);
+  const cropY = Math.max(0, minY - pad);
+  const cropRight = Math.min(w - 1, maxX + pad);
+  const cropBottom = Math.min(h - 1, maxY + pad);
+  const cropW = cropRight - cropX + 1;
+  const cropH = cropBottom - cropY + 1;
+
+  if (cropW < 20 || cropH < 20 || (cropW >= w - 4 && cropH >= h - 4)) {
+    return sourceCanvas;
+  }
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = cropW;
+  outCanvas.height = cropH;
+  const outCtx = outCanvas.getContext('2d');
+  if (!outCtx) return sourceCanvas;
+  outCtx.fillStyle = '#ffffff';
+  outCtx.fillRect(0, 0, cropW, cropH);
+  outCtx.drawImage(sourceCanvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+  return outCanvas;
+}
+
+function encodeCanvasSafeJpeg(canvas: HTMLCanvasElement, errorMsg: string): string {
+  const qualities = [0.9, 0.84, 0.76, 0.66];
+  for (const q of qualities) {
+    const encoded = canvas.toDataURL('image/jpeg', q);
+    const safe = sanitizeSafeTemplateImageUrl(encoded);
+    if (safe) return safe;
+  }
+  throw new Error(errorMsg);
+}
+
+export async function prepareTemplateImageDataUrl(file: File): Promise<string> {
+  if (!file || !(file.type || '').startsWith('image/')) {
+    throw new Error('يرجى اختيار ملف صورة صالح (JPG / PNG / WebP).');
+  }
+  if (file.type === 'image/svg+xml') {
+    throw new Error('صيغة SVG غير مسموح بها لأسباب أمنية — اختر صورة JPG أو PNG.');
+  }
+
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('تعذر قراءة ملف الصورة من الاستديو.'));
+    reader.readAsDataURL(file);
+  });
+
+  if (!rawDataUrl) {
+    throw new Error('ملف الصورة فارغ أو غير صالح.');
+  }
+
+  const MAX_DIM = 1800;
+  return new Promise<string>((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        if (!w || !h) {
+          reject(new Error('تعذر قراءة أبعاد الصورة.'));
+          return;
+        }
+        const maxSide = Math.max(w, h);
+        const scale = maxSide > MAX_DIM ? MAX_DIM / maxSide : 1;
+        const targetW = Math.max(1, Math.round(w * scale));
+        const targetH = Math.max(1, Math.round(h * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('تعذر تجهيز الصورة للعرض.'));
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, targetW, targetH);
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+
+        const trimmed = trimWhiteBordersFromCanvas(canvas);
+        const safe = encodeCanvasSafeJpeg(
+          trimmed,
+          'حجم الصورة كبير جداً، اختر صورة أصغر.'
+        );
+        resolve(safe);
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error('تعذر معالجة الصورة.'));
+      }
+    };
+    img.onerror = () => reject(new Error('الملف المختار ليس صورة صالحة.'));
+    img.src = rawDataUrl;
+  });
+}
+
+let pdfWorkerConfigured = false;
+
+export async function prepareTemplatePdfDataUrl(file: File): Promise<string> {
+  const fileNameLower = (file?.name || '').toLowerCase();
+  if (!file || (file.type !== 'application/pdf' && !fileNameLower.endsWith('.pdf'))) {
+    throw new Error('يرجى اختيار ملف PDF صالح.');
+  }
+  if (file.size > 25 * 1024 * 1024) {
+    throw new Error('حجم ملف PDF كبير جداً (الحد الأقصى 25 ميجابايت).');
+  }
+
+  const arrayBuffer = await file.arrayBuffer();
+  if (!arrayBuffer || arrayBuffer.byteLength === 0) {
+    throw new Error('ملف PDF فارغ أو غير صالح.');
+  }
+
+  const pdfjs = await import('pdfjs-dist');
+  if (!pdfWorkerConfigured) {
+    pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+      'pdfjs-dist/build/pdf.worker.min.mjs',
+      import.meta.url
+    ).toString();
+    pdfWorkerConfigured = true;
+  }
+
+  const loadingTask = pdfjs.getDocument({
+    data: new Uint8Array(arrayBuffer),
+    enableXfa: false,
+    useSystemFonts: true,
+  });
+
+  const pdf = await loadingTask.promise;
+  try {
+    if (!pdf.numPages || pdf.numPages < 1) {
+      throw new Error('لا يحتوي ملف PDF على صفحات صالحة.');
+    }
+
+    const pagesToRender = Math.min(pdf.numPages, 4);
+    const renderedPages: HTMLCanvasElement[] = [];
+
+    for (let pageNum = 1; pageNum <= pagesToRender; pageNum++) {
+      const page = await pdf.getPage(pageNum);
+      const baseViewport = page.getViewport({ scale: 1 });
+      const targetMaxDim = pagesToRender === 1 ? 1800 : 1400;
+      const maxBaseSide = Math.max(baseViewport.width, baseViewport.height, 1);
+      const scale = Math.min(3.0, Math.max(1.8, targetMaxDim / maxBaseSide));
+      const viewport = page.getViewport({ scale });
+
+      const pageCanvas = document.createElement('canvas');
+      pageCanvas.width = Math.max(1, Math.round(viewport.width));
+      pageCanvas.height = Math.max(1, Math.round(viewport.height));
+      const ctx = pageCanvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('تعذر تجهيز صفحة PDF للعرض.');
+      }
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
+
+      await page.render({
+        canvas: pageCanvas,
+        canvasContext: ctx,
+        viewport,
+      }).promise;
+
+      const trimmedPage = trimWhiteBordersFromCanvas(pageCanvas);
+      renderedPages.push(trimmedPage);
+      page.cleanup();
+    }
+
+    if (renderedPages.length === 1) {
+      return encodeCanvasSafeJpeg(
+        renderedPages[0],
+        'حجم ملف PDF بعد المعالجة كبير جداً، جرب ملفاً بدقة أقل.'
+      );
+    }
+
+    const targetWidth = Math.max(...renderedPages.map((c) => c.width));
+    const normalizedHeights = renderedPages.map((c) =>
+      Math.max(1, Math.round((c.height * targetWidth) / Math.max(1, c.width)))
+    );
+    const totalHeight = normalizedHeights.reduce((sum, h) => sum + h, 0);
+
+    const combined = document.createElement('canvas');
+    combined.width = targetWidth;
+    combined.height = totalHeight;
+    const combinedCtx = combined.getContext('2d');
+    if (!combinedCtx) {
+      throw new Error('تعذر دمج صفحات ملف PDF.');
+    }
+    combinedCtx.fillStyle = '#ffffff';
+    combinedCtx.fillRect(0, 0, combined.width, combined.height);
+
+    let offsetY = 0;
+    for (let i = 0; i < renderedPages.length; i++) {
+      const pageCanvas = renderedPages[i];
+      const drawH = normalizedHeights[i];
+      combinedCtx.drawImage(
+        pageCanvas,
+        0,
+        0,
+        pageCanvas.width,
+        pageCanvas.height,
+        0,
+        offsetY,
+        targetWidth,
+        drawH
+      );
+      offsetY += drawH;
+    }
+
+    return encodeCanvasSafeJpeg(
+      combined,
+      'حجم ملف PDF بعد المعالجة كبير جداً، جرب ملفاً بعدد صفحات أو دقة أقل.'
+    );
+  } finally {
+    await loadingTask.destroy();
+  }
+}
+
 export function createEmptyCustodyRow(): CustodyReceiptRow {
   return {
     itemDetails: '',
@@ -477,6 +816,8 @@ export const MANAGER_FOLDER_LABELS: Record<ManagerRecordFolder, string> = {
   settlement: 'مجلد إشعار مخالصة نهائية',
   profile: 'مجلد نموذج تعريف بالموظف',
   disbursement: 'مجلد نموذج تعميد بالصرف',
+  termination: 'مجلد إشعار إنهاء خدمات عامل',
+  fingerprint: 'مجلد إقرار إضافة بصمة',
 };
 
 export const MANAGER_RECORD_KEYWORDS: Record<ManagerRecordFolder, string> = {
@@ -487,6 +828,8 @@ export const MANAGER_RECORD_KEYWORDS: Record<ManagerRecordFolder, string> = {
   settlement: 'اشعار مخالصة نهائية مخالصه نهائيه مخالصة نهائي تصفية مستحقات نهاية خدمة',
   profile: 'نموذج تعريف بالموظف تعريف بالموظف طلب استخدام بيان المتقدم application employment',
   disbursement: 'نموذج تعميد بالصرف تعميد صرف شركات افراد ادارة مالية نقدا البنك ريال سعودي',
+  termination: 'اشعار انهاء خدمات عامل انهاء خدمات اخلاء طرف عهد مشرف العمال time kipper مدير الفندق شئون الموظفين',
+  fingerprint: 'نموذج اقرار اضافة بصمة بصمه بصمة الدخول بصمة الخروج استئذان السجل المدني الموارد البشرية الكفاءة الادارية',
 };
 
 export function buildManagerRecordMeta(
@@ -500,6 +843,8 @@ export function buildManagerRecordMeta(
     finalSettlement?: FinalSettlementData;
     employeeProfile?: EmployeeProfileData;
     disbursementApproval?: DisbursementApprovalData;
+    workerTermination?: WorkerTerminationData;
+    fingerprintDeclaration?: FingerprintDeclarationData;
   }
 ): Omit<
   ManagerSavedRecord,
@@ -512,6 +857,8 @@ export function buildManagerRecordMeta(
   | 'finalSettlement'
   | 'employeeProfile'
   | 'disbursementApproval'
+  | 'workerTermination'
+  | 'fingerprintDeclaration'
 > {
   const { dateStr, timeStr } = formatSavedDateTime(timestamp);
   let title = '';
@@ -757,6 +1104,63 @@ export function buildManagerRecordMeta(
       da.officerSignature,
       da.generalManagerSignature
     );
+  } else if (folder === 'termination' && payload.workerTermination) {
+    const wt = payload.workerTermination;
+    title = wt.employeeName.trim()
+      ? `إشعار إنهاء خدمات عامل — ${wt.employeeName.trim()}`
+      : 'إشعار إنهاء خدمات عامل';
+    const parts = [
+      wt.jobTitle.trim(),
+      wt.idNumber.trim() ? `هوية: ${wt.idNumber.trim()}` : '',
+      wt.lastWorkDate.trim() ? `آخر يوم عمل: ${wt.lastWorkDate.trim()}` : '',
+    ].filter(Boolean);
+    subtitle = parts.join(' · ') || 'إشعار بإنهاء خدمات عامل وإخلاء طرفه';
+
+    tokens.push(
+      wt.employeeName,
+      wt.idNumber,
+      wt.jobTitle,
+      wt.lastWorkDate,
+      wt.supervisorSignature,
+      wt.timeKeeperSignature,
+      wt.hotelManagerSignature,
+      wt.hrSignature
+    );
+  } else if (folder === 'fingerprint' && payload.fingerprintDeclaration) {
+    const fp = payload.fingerprintDeclaration;
+    const typeParts = [
+      fp.missedCheckIn ? 'بصمة الدخول' : '',
+      fp.missedCheckOut ? 'بصمة الخروج' : '',
+      fp.permissionExcuse ? 'استئذان' : '',
+    ].filter(Boolean);
+    title = fp.employeeName.trim()
+      ? `نموذج إقرار إضافة بصمة — ${fp.employeeName.trim()}`
+      : 'نموذج إقرار إضافة بصمة';
+    const parts = [
+      fp.civilRegistry.trim() ? `السجل: ${fp.civilRegistry.trim()}` : '',
+      typeParts.join(' + '),
+      fp.dayName.trim(),
+      fp.date.trim(),
+    ].filter(Boolean);
+    subtitle = parts.join(' · ') || 'نموذج إقرار إضافة بصمة';
+
+    tokens.push(
+      fp.employeeName,
+      fp.civilRegistry,
+      fp.checkInTime,
+      fp.checkOutTime,
+      fp.dayName,
+      fp.date,
+      fp.reason,
+      fp.employeeSignature,
+      fp.directManagerName,
+      fp.directManagerSignature,
+      fp.hrUnitManagerName,
+      fp.hrUnitManagerSignature,
+      fp.adminEfficiencyManagerName,
+      fp.adminEfficiencyManagerSignature,
+      ...typeParts
+    );
   }
 
   return {
@@ -805,22 +1209,39 @@ export function computeAccountsSheetTotals(accounts: AccountsSheetData) {
   };
 }
 
+export const VAULT_SAVE_STAFF_NAMES: readonly string[] = [
+  'محمد',
+  'سلطان',
+  'عبدالمجيد',
+  'طلال',
+  'علي',
+  'خالد',
+];
+
+export type VaultStaffName = string;
+
 export function buildAccountsRecordMeta(
   timestamp: number,
-  accounts: AccountsSheetData
+  accounts: AccountsSheetData,
+  savedBy?: string
 ): Omit<AccountsSavedRecord, 'id' | 'accounts'> {
   const { dateStr, dayName, timeStr } = formatSavedDateTimeWithDay(timestamp);
   const totals = computeAccountsSheetTotals(accounts);
   const fmt = (n: number) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(n);
-  const title = `جرد الخزنة — ${dayName} ${dateStr}`;
+  const cleanSavedBy = savedBy?.trim() || '';
+  const title = cleanSavedBy
+    ? `حفظ الخزنة (${cleanSavedBy}) — ${dayName} ${dateStr}`
+    : `جرد الخزنة — ${dayName} ${dateStr}`;
   const parts = [
+    cleanSavedBy ? `المسؤول: ${cleanSavedBy}` : '',
     `الخزنة: ${fmt(totals.vaultCashTotal)} ر.س`,
     `الحسابات: ${fmt(totals.accountsTotal)}`,
     accounts.signature.trim() ? `التوقيع: ${accounts.signature.trim()}` : '',
   ].filter(Boolean);
   const subtitle = parts.join(' · ');
   const tokens = [
-    'جرد الخزنة خزنة',
+    'جرد الخزنة حفظ الخزنة خزنة',
+    cleanSavedBy,
     dateStr,
     dayName,
     timeStr,
@@ -833,6 +1254,7 @@ export function buildAccountsRecordMeta(
   ];
 
   return {
+    ...(cleanSavedBy ? { savedBy: cleanSavedBy } : {}),
     title,
     subtitle,
     savedAt: timestamp,
@@ -889,6 +1311,58 @@ export function buildLeaveRecordMeta(
 
   return {
     applicantName,
+    title,
+    subtitle,
+    savedAt: timestamp,
+    savedDateStr: dateStr,
+    savedDayName: dayName,
+    savedTimeStr: timeStr,
+    searchText: normalizeArabicSearchText(tokens.filter(Boolean).join(' ')),
+  };
+}
+
+export function buildCustodyRecordMeta(
+  timestamp: number,
+  custodyReceipt: CustodyReceiptData
+): Omit<CustodySavedRecord, 'id' | 'custodyReceipt'> {
+  const { dateStr, dayName, timeStr } = formatSavedDateTimeWithDay(timestamp);
+  const receiverName = custodyReceipt.receiverName.trim() || 'بدون اسم';
+  const filledRows = custodyReceipt.rows.filter(
+    (r) =>
+      r.itemDetails.trim() ||
+      r.quantity.trim() ||
+      r.condition.trim() ||
+      r.value.trim() ||
+      r.notes.trim()
+  );
+  const firstItem = filledRows[0]?.itemDetails.trim() || '';
+  const title = `نموذج استلام عهدة — ${receiverName}`;
+  const parts = [
+    filledRows.length > 0 ? `البنود: ${filledRows.length}` : '',
+    firstItem,
+    custodyReceipt.delivererName.trim()
+      ? `المُسلِّم: ${custodyReceipt.delivererName.trim()}`
+      : '',
+    custodyReceipt.receiverDate.trim() || custodyReceipt.delivererDate.trim(),
+  ].filter(Boolean);
+  const subtitle = parts.join(' · ') || 'نموذج استلام عهدة';
+
+  const tokens = [
+    'نموذج استلام عهدة عهده',
+    receiverName,
+    custodyReceipt.receiverSignature,
+    custodyReceipt.receiverDate,
+    custodyReceipt.delivererName,
+    custodyReceipt.delivererSignature,
+    custodyReceipt.delivererDate,
+    dateStr,
+    dayName,
+    timeStr,
+    ...filledRows.flatMap((r) => [r.itemDetails, r.quantity, r.condition, r.value, r.notes]),
+  ];
+
+  return {
+    receiverName,
     title,
     subtitle,
     savedAt: timestamp,

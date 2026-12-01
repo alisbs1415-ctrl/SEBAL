@@ -26,6 +26,12 @@ export type VaultCounts = Record<DenominationValue, number>;
 export type AccountsRiyalDenom = 500 | 200 | 100 | 50 | 20 | 10 | 5 | 2 | 1;
 export type AccountsDollarDenom = 100 | 50 | 20 | 10 | 5 | 1;
 
+export type LinkedHotelKey = 'sebalPlus' | 'sebalAlmasy' | 'sebal';
+
+export type HotelRiyalBreakdowns = Partial<
+  Record<LinkedHotelKey, Record<AccountsRiyalDenom, number>>
+>;
+
 export interface AccountsSheetData {
   date: string;
   riyalCounts: Record<AccountsRiyalDenom, number>;
@@ -37,6 +43,8 @@ export interface AccountsSheetData {
   insurance: number;
   accounts: number;
   signature: string;
+  linkedHotel?: LinkedHotelKey | null;
+  hotelRiyalBreakdowns?: HotelRiyalBreakdowns;
 }
 
 export type LeaveType = 'annual' | 'emergency' | 'sick' | 'unpaid' | 'other' | '';
@@ -323,6 +331,53 @@ export interface CustodyReceiptData {
   delivererDate: string;
 }
 
+export interface WorkerTerminationData {
+  employeeName: string;
+  idNumber: string;
+  jobTitle: string;
+  lastWorkDate: string;
+  supervisorSignature: string;
+  timeKeeperSignature: string;
+  hotelManagerSignature: string;
+  hrSignature: string;
+}
+
+export interface FingerprintDeclarationData {
+  employeeName: string;
+  civilRegistry: string;
+  missedCheckIn: boolean;
+  checkInTime: string;
+  missedCheckOut: boolean;
+  checkOutTime: string;
+  permissionExcuse: boolean;
+  dayName: string;
+  date: string;
+  reason: string;
+  employeeSignature: string;
+  directManagerName: string;
+  directManagerSignature: string;
+  hrUnitManagerName: string;
+  hrUnitManagerSignature: string;
+  adminEfficiencyManagerName: string;
+  adminEfficiencyManagerSignature: string;
+}
+
+export interface CertificatePermitItem {
+  id: string;
+  title: string;
+}
+
+export interface TemplateChangeEntry {
+  id: string;
+  templateKey: string;
+  templateLabel: string;
+  previousImageUrl: string;
+  newImageUrl: string;
+  changedAt: number;
+  changedDateStr: string;
+  changedTimeStr: string;
+}
+
 export type ManagerSubTab =
   | 'purchase'
   | 'commencement'
@@ -330,7 +385,9 @@ export type ManagerSubTab =
   | 'deduction'
   | 'settlement'
   | 'profile'
-  | 'disbursement';
+  | 'disbursement'
+  | 'termination'
+  | 'fingerprint';
 
 export type ManagerRecordFolder = ManagerSubTab;
 
@@ -351,10 +408,13 @@ export interface ManagerSavedRecord {
   finalSettlement?: FinalSettlementData;
   employeeProfile?: EmployeeProfileData;
   disbursementApproval?: DisbursementApprovalData;
+  workerTermination?: WorkerTerminationData;
+  fingerprintDeclaration?: FingerprintDeclarationData;
 }
 
 export interface AccountsSavedRecord {
   id: string;
+  savedBy?: string;
   title: string;
   subtitle: string;
   savedAt: number;
@@ -378,6 +438,46 @@ export interface LeaveSavedRecord {
   leaveRequest: LeaveRequestData;
 }
 
+export interface CustodySavedRecord {
+  id: string;
+  receiverName: string;
+  title: string;
+  subtitle: string;
+  savedAt: number;
+  savedDateStr: string;
+  savedDayName: string;
+  savedTimeStr: string;
+  searchText: string;
+  custodyReceipt: CustodyReceiptData;
+}
+
+export type DeletedArchiveFolder = 'accounts' | 'manager' | 'tables' | 'leave';
+
+export interface DeletedTableSnapshotPayload {
+  kind: 'room' | 'company' | 'rooms_batch' | 'custody';
+  rooms?: RoomItem[];
+  companies?: Company[];
+  custodyReceipt?: CustodyReceiptData;
+  custodyRecord?: CustodySavedRecord;
+}
+
+export interface DeletedArchiveItem {
+  id: string;
+  folder: DeletedArchiveFolder;
+  sourceLabel: string;
+  title: string;
+  subtitle: string;
+  deletedAt: number;
+  deletedDateStr: string;
+  deletedDayName: string;
+  deletedTimeStr: string;
+  searchText: string;
+  accountsRecord?: AccountsSavedRecord;
+  managerRecord?: ManagerSavedRecord;
+  leaveRecord?: LeaveSavedRecord;
+  tableSnapshot?: DeletedTableSnapshotPayload;
+}
+
 export interface AppSettings {
   operatorName: string;
 }
@@ -395,16 +495,23 @@ export interface AppState {
   finalSettlement: FinalSettlementData;
   employeeProfile: EmployeeProfileData;
   disbursementApproval: DisbursementApprovalData;
+  workerTermination: WorkerTerminationData;
+  fingerprintDeclaration?: FingerprintDeclarationData;
   custodyReceipt: CustodyReceiptData;
   managerArchive: ManagerSavedRecord[];
   accountsArchive: AccountsSavedRecord[];
   leaveArchive: LeaveSavedRecord[];
+  custodyArchive?: CustodySavedRecord[];
+  deletedArchive?: DeletedArchiveItem[];
+  certificates?: CertificatePermitItem[];
+  templateImages?: Record<string, string>;
+  templateHistory?: TemplateChangeEntry[];
   settings: AppSettings;
 }
 
 export type TabId = 'rooms' | 'distribution' | 'tables' | 'settings';
 
-export type FinanceTab = 'accounts' | 'manager' | 'leave' | 'croquis' | 'custody';
+export type FinanceTab = 'accounts' | 'manager' | 'leave' | 'certificates' | 'croquis' | 'custody';
 
 export type LayoutMode = 'mobile' | 'laptop';
 

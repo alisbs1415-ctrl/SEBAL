@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArrowRight,
@@ -19,6 +19,8 @@ import {
   LEAVE_TYPE_LABELS,
   normalizeArabicSearchText,
 } from '../utils/roomHelpers';
+import { ArchiveDocumentImagePreview } from './ArchiveDocumentImagePreview';
+import { LeaveRequestPrintSheet } from './LeaveRequestSheet';
 
 interface LeaveArchiveModalProps {
   isOpen: boolean;
@@ -52,24 +54,41 @@ export function LeaveArchiveModal({
   const [openedFolderKey, setOpenedFolderKey] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [folderImgError, setFolderImgError] = useState(false);
+  const [previewRecord, setPreviewRecord] = useState<LeaveSavedRecord | null>(null);
+
+  const previewRecordRef = useRef(previewRecord);
+  previewRecordRef.current = previewRecord;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!isOpen) return;
     setOpenedFolderKey(null);
     setSearchQuery('');
     setConfirmDeleteId(null);
+    setPreviewRecord(null);
+  }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (previewRecordRef.current) {
+          setPreviewRecord(null);
+        } else {
+          onCloseRef.current();
+        }
+      }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   const personFolders = useMemo<PersonFolderGroup[]>(() => {
     const map = new Map<string, PersonFolderGroup>();
     for (const rec of records) {
-      const displayName = rec.applicantName?.trim() || rec.leaveRequest.applicantName?.trim() || 'بدون اسم';
+      const displayName =
+        rec.applicantName?.trim() || rec.leaveRequest.applicantName?.trim() || 'بدون اسم';
       const key = normalizeArabicSearchText(displayName) || 'بدون اسم';
       const existing = map.get(key);
       if (existing) {
@@ -148,13 +167,15 @@ export function LeaveArchiveModal({
     >
       <div
         dir="rtl"
-        className="w-full sm:max-w-3xl max-h-[90vh] flex flex-col bg-[#121C1B] border border-white/15 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden"
+        className={`w-full ${
+          previewRecord ? 'sm:max-w-4xl' : 'sm:max-w-3xl'
+        } max-h-[92vh] flex flex-col bg-[#121C1B] border border-white/15 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
         <div className="px-4 sm:px-6 py-4 border-b border-white/10 bg-[#141918] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            {isInsideFolder ? (
+            {isInsideFolder && !previewRecord ? (
               <button
                 type="button"
                 onClick={() => {
@@ -178,22 +199,26 @@ export function LeaveArchiveModal({
                 id="leave-archive-modal-title"
                 className="text-base sm:text-lg font-extrabold text-white truncate"
               >
-                {openedFolderKey === '__all__'
-                  ? 'جميع طلبات الإجازة المحفوظة'
-                  : activeFolder
-                    ? `مجلد: ${activeFolder.displayName}`
-                    : 'أرشيف طلبات الإجازة'}
+                {previewRecord
+                  ? 'معاينة طلب الإجازة كصورة'
+                  : openedFolderKey === '__all__'
+                    ? 'جميع طلبات الإجازة المحفوظة'
+                    : activeFolder
+                      ? `مجلد: ${activeFolder.displayName}`
+                      : 'أرشيف طلبات الإجازة'}
               </h3>
               <p className="text-[11px] sm:text-xs text-slate-400 truncate">
-                {isInsideFolder
-                  ? `عدد الطلبات في العرض: ${visibleRecords.length}`
-                  : `عدد المجلدات (الأشخاص): ${personFolders.length} · إجمالي الطلبات: ${records.length}`}
+                {previewRecord
+                  ? `الموظف: ${previewRecord.applicantName}`
+                  : isInsideFolder
+                    ? `عدد الطلبات في العرض: ${visibleRecords.length}`
+                    : `عدد المجلدات (الأشخاص): ${personFolders.length} · إجمالي الطلبات: ${records.length}`}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {!isGuest && (
+            {!isGuest && !previewRecord && (
               <button
                 type="button"
                 onClick={onSaveCurrent}
@@ -216,214 +241,242 @@ export function LeaveArchiveModal({
 
         {/* Body */}
         <div className="p-4 sm:p-5 overflow-y-auto space-y-4 flex-1">
-          {/* Search Bar */}
-          <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={
-                isInsideFolder
-                  ? 'ابحث داخل المجلد بالتاريخ أو اليوم أو نوع الإجازة...'
-                  : 'سيرش بحث باسم الشخص لإظهار المجلدات الخاصة فيه...'
-              }
-              aria-label="البحث باسم الشخص في أرشيف طلبات الإجازة"
-              className="w-full h-11 pr-10 pl-9 rounded-xl bg-[#0B1211] border border-white/15 text-xs sm:text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#4BB5A9]"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="مسح البحث"
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
+          {previewRecord ? (
+            <ArchiveDocumentImagePreview
+              title={previewRecord.title}
+              badge={previewRecord.applicantName}
+              dayName={previewRecord.savedDayName}
+              dateStr={previewRecord.savedDateStr}
+              timeStr={previewRecord.savedTimeStr}
+              onBackToArchive={() => setPreviewRecord(null)}
+              onCancel={onClose}
+              onOpenInEditor={() => {
+                onOpenRecord(previewRecord);
+                onClose();
+              }}
+              onPrint={() => {
+                const target = previewRecord;
+                onClose();
+                onPrintRecord(target);
+              }}
+            >
+              <LeaveRequestPrintSheet leaveRequest={previewRecord.leaveRequest} />
+            </ArchiveDocumentImagePreview>
+          ) : (
+            <>
+              {/* Search Bar */}
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={
+                    isInsideFolder
+                      ? 'ابحث داخل المجلد بالتاريخ أو اليوم أو نوع الإجازة...'
+                      : 'سيرش بحث باسم الشخص لإظهار المجلدات الخاصة فيه...'
+                  }
+                  aria-label="البحث باسم الشخص في أرشيف طلبات الإجازة"
+                  className="w-full h-11 pr-10 pl-9 rounded-xl bg-[#0B1211] border border-white/15 text-xs sm:text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#4BB5A9]"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="مسح البحث"
+                    className="absolute left-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
 
-          {!isInsideFolder ? (
-            <div className="space-y-4">
-              {filteredFolders.length === 0 ? (
-                <div className="rounded-2xl border border-white/10 bg-[#0B1211] py-10 px-4 text-center space-y-2">
-                  <User className="w-8 h-8 text-slate-500 mx-auto" />
-                  <p className="text-xs sm:text-sm font-bold text-slate-300">
-                    {normalizedQuery
-                      ? `لا يوجد مجلد باسم "${searchQuery.trim()}" في أرشيف طلبات الإجازة.`
-                      : 'لا توجد مجلدات طلبات إجازة محفوظة حالياً.'}
-                  </p>
-                  {!isGuest && !normalizedQuery && (
+              {!isInsideFolder ? (
+                <div className="space-y-4">
+                  {filteredFolders.length === 0 ? (
+                    <div className="rounded-2xl border border-white/10 bg-[#0B1211] py-10 px-4 text-center space-y-2">
+                      <User className="w-8 h-8 text-slate-500 mx-auto" />
+                      <p className="text-xs sm:text-sm font-bold text-slate-300">
+                        {normalizedQuery
+                          ? `لا يوجد مجلد باسم "${searchQuery.trim()}" في أرشيف طلبات الإجازة.`
+                          : 'لا توجد مجلدات طلبات إجازة محفوظة حالياً.'}
+                      </p>
+                      {!isGuest && !normalizedQuery && (
+                        <button
+                          type="button"
+                          onClick={onSaveCurrent}
+                          className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors"
+                        >
+                          <Save className="w-3.5 h-3.5" />
+                          <span>حفظ طلب الإجازة الحالي</span>
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-4">
+                      {filteredFolders.map((folder) => (
+                        <button
+                          key={folder.key}
+                          type="button"
+                          onClick={() => {
+                            setOpenedFolderKey(folder.key);
+                            setSearchQuery('');
+                          }}
+                          className="group rounded-2xl border border-white/10 bg-[#0F1716] hover:bg-[#172322] hover:border-[#4BB5A9]/50 p-3 sm:p-4 flex flex-col items-center justify-start gap-2 transition-all"
+                        >
+                          <div className="relative inline-flex items-center justify-center pt-1">
+                            {!folderImgError ? (
+                              <img
+                                src={ARCHIVE_FOLDER_IMAGE_URL}
+                                alt={folder.displayName}
+                                referrerPolicy="no-referrer"
+                                onError={() => setFolderImgError(true)}
+                                className="w-14 h-14 sm:w-20 sm:h-20 object-contain drop-shadow-md transition-transform group-hover:scale-105"
+                              />
+                            ) : (
+                              <Folder className="w-14 h-14 sm:w-20 sm:h-20 text-amber-400 fill-amber-400/20" />
+                            )}
+                            {folder.records.length > 0 && (
+                              <span className="absolute -top-0.5 -left-1 min-w-[22px] h-[22px] sm:min-w-[25px] sm:h-[25px] px-1.5 rounded-full bg-red-600 text-white border-2 border-[#0F1716] shadow-md font-mono-num text-[11px] sm:text-xs font-extrabold flex items-center justify-center leading-none">
+                                {folder.records.length}
+                              </span>
+                            )}
+                          </div>
+
+                          <span className="text-xs sm:text-sm font-extrabold text-white text-center leading-snug line-clamp-2">
+                            {folder.displayName}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {records.length > 0 && (
                     <button
                       type="button"
-                      onClick={onSaveCurrent}
-                      className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors"
+                      onClick={() => {
+                        setOpenedFolderKey('__all__');
+                        setSearchQuery('');
+                      }}
+                      className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#141918] hover:bg-[#192322] hover:border-[#4BB5A9]/45 px-4 py-2.5 flex items-center justify-between text-xs sm:text-sm font-bold text-slate-200 transition-colors"
                     >
-                      <Save className="w-3.5 h-3.5" />
-                      <span>حفظ طلب الإجازة الحالي</span>
+                      <span className="flex items-center gap-2">
+                        <Archive className="w-4 h-4 text-[#4BB5A9] shrink-0" />
+                        <span>عرض جميع طلبات الإجازة</span>
+                      </span>
+                      <span className="font-mono-num min-w-[26px] h-[24px] px-2 rounded-full bg-red-600 text-white text-xs font-extrabold flex items-center justify-center">
+                        {records.length}
+                      </span>
                     </button>
                   )}
                 </div>
               ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-4">
-                  {filteredFolders.map((folder) => (
-                    <button
-                      key={folder.key}
-                      type="button"
-                      onClick={() => {
-                        setOpenedFolderKey(folder.key);
-                        setSearchQuery('');
-                      }}
-                      className="group rounded-2xl border border-white/10 bg-[#0F1716] hover:bg-[#172322] hover:border-[#4BB5A9]/50 p-3 sm:p-4 flex flex-col items-center justify-start gap-2 transition-all"
-                    >
-                      <div className="relative inline-flex items-center justify-center pt-1">
-                        {!folderImgError ? (
-                          <img
-                            src={ARCHIVE_FOLDER_IMAGE_URL}
-                            alt={folder.displayName}
-                            referrerPolicy="no-referrer"
-                            onError={() => setFolderImgError(true)}
-                            className="w-14 h-14 sm:w-20 sm:h-20 object-contain drop-shadow-md transition-transform group-hover:scale-105"
-                          />
-                        ) : (
-                          <Folder className="w-14 h-14 sm:w-20 sm:h-20 text-amber-400 fill-amber-400/20" />
-                        )}
-                        <span className="absolute -top-0.5 -left-1 min-w-[22px] h-[22px] sm:min-w-[25px] sm:h-[25px] px-1.5 rounded-full bg-red-600 text-white border-2 border-[#0F1716] shadow-md font-mono-num text-[11px] sm:text-xs font-extrabold flex items-center justify-center leading-none">
-                          {folder.records.length}
-                        </span>
-                      </div>
-
-                      <span className="text-xs sm:text-sm font-extrabold text-white text-center leading-snug line-clamp-2">
-                        {folder.displayName}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {records.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpenedFolderKey('__all__');
-                    setSearchQuery('');
-                  }}
-                  className="w-full min-h-[44px] rounded-xl border border-white/10 bg-[#141918] hover:bg-[#192322] hover:border-[#4BB5A9]/45 px-4 py-2.5 flex items-center justify-between text-xs sm:text-sm font-bold text-slate-200 transition-colors"
-                >
-                  <span className="flex items-center gap-2">
-                    <Archive className="w-4 h-4 text-[#4BB5A9] shrink-0" />
-                    <span>عرض جميع طلبات الإجازة</span>
-                  </span>
-                  <span className="font-mono-num min-w-[26px] h-[24px] px-2 rounded-full bg-red-600 text-white text-xs font-extrabold flex items-center justify-center">
-                    {records.length}
-                  </span>
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="space-y-2.5">
-              {visibleRecords.length === 0 ? (
-                <div className="rounded-2xl border border-white/10 bg-[#0B1211] py-10 px-4 text-center space-y-2">
-                  <FolderOpen className="w-8 h-8 text-slate-500 mx-auto" />
-                  <p className="text-xs sm:text-sm font-bold text-slate-300">
-                    لا توجد طلبات مطابقة في هذا المجلد.
-                  </p>
-                </div>
-              ) : (
-                visibleRecords.map((rec) => {
-                  const isConfirming = confirmDeleteId === rec.id;
-                  return (
-                    <div
-                      key={rec.id}
-                      className="rounded-2xl border border-white/10 bg-[#0B1211] p-3 sm:p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0 space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="px-2 py-0.5 rounded-md bg-teal-500/15 border border-teal-500/30 text-[11px] font-bold text-teal-300 whitespace-nowrap">
-                            {rec.applicantName}
-                          </span>
-                          <span className="text-xs sm:text-sm font-extrabold text-white truncate">
-                            {rec.title}
-                          </span>
-                        </div>
-                        <div className="text-xs text-slate-300 truncate">{rec.subtitle}</div>
-                        <div className="flex flex-wrap items-center gap-3 text-[11px] text-sky-300 font-mono-num">
-                          <span className="inline-flex items-center gap-1">
-                            <Calendar className="w-3.5 h-3.5 shrink-0" />
-                            <span>
-                              {rec.savedDayName} · {rec.savedDateStr}
-                            </span>
-                          </span>
-                          <span className="inline-flex items-center gap-1">
-                            <Clock className="w-3.5 h-3.5 shrink-0" />
-                            <span>{rec.savedTimeStr}</span>
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onOpenRecord(rec);
-                            onClose();
-                          }}
-                          className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#4BB5A9]/15 hover:bg-[#4BB5A9]/25 border border-[#4BB5A9]/40 text-[#4BB5A9] text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                <div className="space-y-2.5">
+                  {visibleRecords.length === 0 ? (
+                    <div className="rounded-2xl border border-white/10 bg-[#0B1211] py-10 px-4 text-center space-y-2">
+                      <FolderOpen className="w-8 h-8 text-slate-500 mx-auto" />
+                      <p className="text-xs sm:text-sm font-bold text-slate-300">
+                        لا توجد طلبات مطابقة في هذا المجلد.
+                      </p>
+                    </div>
+                  ) : (
+                    visibleRecords.map((rec) => {
+                      const isConfirming = confirmDeleteId === rec.id;
+                      return (
+                        <div
+                          key={rec.id}
+                          className="rounded-2xl border border-white/10 bg-[#0B1211] hover:border-[#4BB5A9]/40 p-3 sm:p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors"
                         >
-                          <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-                          <span>فتح</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onClose();
-                            onPrintRecord(rec);
-                          }}
-                          className="min-h-[36px] px-3 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-300 text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                        >
-                          <Printer className="w-3.5 h-3.5 shrink-0" />
-                          <span>طباعة</span>
-                        </button>
-
-                        {!isGuest &&
-                          (isConfirming ? (
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onDeleteRecord(rec.id);
-                                  setConfirmDeleteId(null);
-                                }}
-                                className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold transition-colors whitespace-nowrap"
-                              >
-                                تأكيد
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(null)}
-                                className="min-h-[36px] px-2 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-slate-300 text-[11px] font-bold transition-colors whitespace-nowrap"
-                              >
-                                إلغاء
-                              </button>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewRecord(rec)}
+                            className="min-w-0 space-y-1.5 text-right flex-1 cursor-pointer"
+                          >
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="px-2 py-0.5 rounded-md bg-teal-500/15 border border-teal-500/30 text-[11px] font-bold text-teal-300 whitespace-nowrap">
+                                {rec.applicantName}
+                              </span>
+                              <span className="text-xs sm:text-sm font-extrabold text-white truncate">
+                                {rec.title}
+                              </span>
                             </div>
-                          ) : (
+                            <div className="text-xs text-slate-300 truncate">{rec.subtitle}</div>
+                            <div className="flex flex-wrap items-center gap-3 text-[11px] text-sky-300 font-mono-num">
+                              <span className="inline-flex items-center gap-1">
+                                <Calendar className="w-3.5 h-3.5 shrink-0" />
+                                <span>
+                                  {rec.savedDayName} · {rec.savedDateStr}
+                                </span>
+                              </span>
+                              <span className="inline-flex items-center gap-1">
+                                <Clock className="w-3.5 h-3.5 shrink-0" />
+                                <span>{rec.savedTimeStr}</span>
+                              </span>
+                            </div>
+                          </button>
+
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteId(rec.id)}
-                              aria-label={`حذف ${rec.title}`}
-                              title="حذف من المجلد"
-                              className="min-h-[36px] w-9 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 flex items-center justify-center transition-colors shrink-0"
+                              onClick={() => setPreviewRecord(rec)}
+                              className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-teal-600/20 hover:bg-teal-600/35 border border-teal-400/50 text-teal-200 text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                              <span>فتح</span>
                             </button>
-                          ))}
-                      </div>
-                    </div>
-                  );
-                })
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClose();
+                                onPrintRecord(rec);
+                              }}
+                              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-300 text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                            >
+                              <Printer className="w-3.5 h-3.5 shrink-0" />
+                              <span>طباعة</span>
+                            </button>
+
+                            {!isGuest &&
+                              (isConfirming ? (
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      onDeleteRecord(rec.id);
+                                      setConfirmDeleteId(null);
+                                    }}
+                                    className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold transition-colors whitespace-nowrap"
+                                  >
+                                    تأكيد
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(null)}
+                                    className="min-h-[36px] px-2 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-slate-300 text-[11px] font-bold transition-colors whitespace-nowrap"
+                                  >
+                                    إلغاء
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(rec.id)}
+                                  aria-label={`حذف ${rec.title}`}
+                                  title="حذف من المجلد"
+                                  className="min-h-[36px] w-9 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 flex items-center justify-center transition-colors shrink-0"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              ))}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
               )}
-            </div>
+            </>
           )}
         </div>
       </div>
