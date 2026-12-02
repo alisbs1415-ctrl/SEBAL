@@ -123,6 +123,7 @@ export default function App() {
     updateCustodyReceipt,
     updateCustodyReceiptRow,
     addCustodyReceiptRow,
+    removeCustodyReceiptRow,
     clearCustodyReceipt,
     saveManagerRecord,
     loadManagerRecord,
@@ -657,6 +658,13 @@ export default function App() {
                 return;
               }
               addCustodyReceiptRow();
+            }}
+            onRemoveCustodyReceiptRow={() => {
+              if (isGuest) {
+                notifyGuestBlocked();
+                return;
+              }
+              removeCustodyReceiptRow();
             }}
             onClearCustodyReceipt={() => {
               if (isGuest) {

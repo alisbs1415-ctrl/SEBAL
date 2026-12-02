@@ -1,18 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Award,
   Calendar,
   Check,
-  ClipboardList,
   Clock,
   FileEdit,
   FileUp,
+  Folder,
+  FolderOpen,
+  FolderPlus,
   History,
   ImagePlus,
   Loader2,
-  Map,
   Pencil,
-  Plus,
   RotateCcw,
   ShieldCheck,
   Trash2,
@@ -99,7 +98,7 @@ export function SettingsTemplatesModal({
   useEffect(() => {
     if (!isOpen) return;
     setActiveView('editor');
-    setCategory(isManagerMode ? 'manager' : 'leave');
+    setCategory(isManagerMode ? 'manager' : 'certificates');
     setShowAddCert(false);
     setNewCertTitle('');
     setEditingCertId(null);
@@ -331,59 +330,95 @@ export function SettingsTemplatesModal({
         <div className="p-4 sm:p-5 overflow-y-auto space-y-4 flex-1">
           {activeView === 'editor' ? (
             <>
-              {/* Main Categories (General mode only — Manager mode goes straight to Manager sub-forms) */}
+              {/* Main Folders (General mode: Certificates & Permits first, plus Leave, Croquis, Custody folders) */}
               {!isManagerMode && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setCategory('leave')}
-                    className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors ${
-                      category === 'leave'
-                        ? 'border-[#4BB5A9] bg-[#4BB5A9]/20 text-white'
-                        : 'border-white/10 bg-[#0B1211] text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    <Calendar className="w-4 h-4 text-[#4BB5A9]" />
-                    <span>طلب إجازة</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setCategory('croquis')}
-                    className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors ${
-                      category === 'croquis'
-                        ? 'border-[#4BB5A9] bg-[#4BB5A9]/20 text-white'
-                        : 'border-white/10 bg-[#0B1211] text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    <Map className="w-4 h-4 text-[#4BB5A9]" />
-                    <span>كروكي الفندق</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setCategory('custody')}
-                    className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors ${
-                      category === 'custody'
-                        ? 'border-[#4BB5A9] bg-[#4BB5A9]/20 text-white'
-                        : 'border-white/10 bg-[#0B1211] text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    <ClipboardList className="w-4 h-4 text-[#4BB5A9]" />
-                    <span>نموذج استلام عهدة</span>
-                  </button>
-
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <button
                     type="button"
                     onClick={() => setCategory('certificates')}
-                    className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                    className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition-colors ${
                       category === 'certificates'
                         ? 'border-[#4BB5A9] bg-[#4BB5A9]/20 text-white'
                         : 'border-white/10 bg-[#0B1211] text-slate-300 hover:text-white'
                     }`}
                   >
-                    <Award className="w-4 h-4 text-[#4BB5A9]" />
-                    <span>الشهادات والتصاريح</span>
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      {category === 'certificates' ? (
+                        <FolderOpen className="w-4 h-4 text-[#4BB5A9] shrink-0" />
+                      ) : (
+                        <Folder className="w-4 h-4 text-[#4BB5A9] shrink-0" />
+                      )}
+                      <span className="truncate">الشهادات والتصاريح</span>
+                    </span>
+                    <span className="font-mono-num text-[10px] px-1.5 py-0.5 rounded-full bg-white/10 text-slate-200 shrink-0">
+                      {certificates.length}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setCategory('leave')}
+                    className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition-colors ${
+                      category === 'leave'
+                        ? 'border-[#4BB5A9] bg-[#4BB5A9]/20 text-white'
+                        : 'border-white/10 bg-[#0B1211] text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      {category === 'leave' ? (
+                        <FolderOpen className="w-4 h-4 text-[#4BB5A9] shrink-0" />
+                      ) : (
+                        <Folder className="w-4 h-4 text-[#4BB5A9] shrink-0" />
+                      )}
+                      <span className="truncate">مجلد طلب إجازة</span>
+                    </span>
+                    {templateImages.leave && (
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" title="مخصص" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setCategory('croquis')}
+                    className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition-colors ${
+                      category === 'croquis'
+                        ? 'border-[#4BB5A9] bg-[#4BB5A9]/20 text-white'
+                        : 'border-white/10 bg-[#0B1211] text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      {category === 'croquis' ? (
+                        <FolderOpen className="w-4 h-4 text-[#4BB5A9] shrink-0" />
+                      ) : (
+                        <Folder className="w-4 h-4 text-[#4BB5A9] shrink-0" />
+                      )}
+                      <span className="truncate">مجلد كروكي الفندق</span>
+                    </span>
+                    {(templateImages['croquis:hajj'] || templateImages['croquis:umrah']) && (
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" title="مخصص" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setCategory('custody')}
+                    className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition-colors ${
+                      category === 'custody'
+                        ? 'border-[#4BB5A9] bg-[#4BB5A9]/20 text-white'
+                        : 'border-white/10 bg-[#0B1211] text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      {category === 'custody' ? (
+                        <FolderOpen className="w-4 h-4 text-[#4BB5A9] shrink-0" />
+                      ) : (
+                        <Folder className="w-4 h-4 text-[#4BB5A9] shrink-0" />
+                      )}
+                      <span className="truncate">استلام عهدة</span>
+                    </span>
+                    {templateImages.custody && (
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" title="مخصص" />
+                    )}
                   </button>
                 </div>
               )}
@@ -421,17 +456,23 @@ export function SettingsTemplatesModal({
                     { key: 'umrah' as const, label: 'كروكي العمرة' },
                   ].map((opt) => {
                     const hasCustom = Boolean(templateImages[`croquis:${opt.key}`]);
+                    const isSel = croquisSub === opt.key;
                     return (
                       <button
                         key={opt.key}
                         type="button"
                         onClick={() => setCroquisSub(opt.key)}
-                        className={`min-h-[36px] px-3.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition-colors ${
-                          croquisSub === opt.key
+                        className={`min-h-[38px] px-3.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                          isSel
                             ? 'border-[#4BB5A9] bg-[#4BB5A9]/20 text-white'
                             : 'border-white/10 bg-[#141918] text-slate-300 hover:text-white'
                         }`}
                       >
+                        {isSel ? (
+                          <FolderOpen className="w-3.5 h-3.5 text-[#4BB5A9]" />
+                        ) : (
+                          <Folder className="w-3.5 h-3.5 text-[#4BB5A9]" />
+                        )}
                         <span>{opt.label}</span>
                         {hasCustom && (
                           <span className="w-2 h-2 rounded-full bg-emerald-400" title="مخصص" />
@@ -444,7 +485,7 @@ export function SettingsTemplatesModal({
 
               {category === 'certificates' && (
                 <div className="rounded-xl border border-white/10 bg-[#0B1211] p-3 space-y-2.5">
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                     {certificates.map((cert) => {
                       const hasCustom = Boolean(templateImages[`cert:${cert.id}`]);
                       const isSel = activeTarget.cert?.id === cert.id;
@@ -453,16 +494,23 @@ export function SettingsTemplatesModal({
                           key={cert.id}
                           type="button"
                           onClick={() => setCertSubId(cert.id)}
-                          className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                          className={`min-h-[40px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition-colors ${
                             isSel
                               ? 'border-[#4BB5A9] bg-[#4BB5A9]/20 text-white'
                               : 'border-white/10 bg-[#141918] text-slate-300 hover:text-white'
                           }`}
                         >
-                          <span>{cert.title}</span>
+                          <span className="flex items-center gap-2 min-w-0">
+                            {isSel ? (
+                              <FolderOpen className="w-4 h-4 text-[#4BB5A9] shrink-0" />
+                            ) : (
+                              <Folder className="w-4 h-4 text-[#4BB5A9] shrink-0" />
+                            )}
+                            <span className="truncate">{cert.title}</span>
+                          </span>
                           {hasCustom && (
                             <span
-                              className="w-2 h-2 rounded-full bg-emerald-400"
+                              className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"
                               title="مرفوع"
                             />
                           )}
@@ -470,13 +518,41 @@ export function SettingsTemplatesModal({
                       );
                     })}
 
+                    <button
+                      type="button"
+                      onClick={() => setCategory('leave')}
+                      className="min-h-[40px] px-3 py-2 rounded-xl border border-white/10 bg-[#141918] hover:border-[#4BB5A9]/50 text-slate-200 hover:text-white text-xs font-bold flex items-center justify-between gap-2 transition-colors"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Folder className="w-4 h-4 text-sky-400 shrink-0" />
+                        <span className="truncate">مجلد طلب إجازة</span>
+                      </span>
+                      {templateImages.leave && (
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" title="مرفوع" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setCategory('croquis')}
+                      className="min-h-[40px] px-3 py-2 rounded-xl border border-white/10 bg-[#141918] hover:border-[#4BB5A9]/50 text-slate-200 hover:text-white text-xs font-bold flex items-center justify-between gap-2 transition-colors"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Folder className="w-4 h-4 text-amber-400 shrink-0" />
+                        <span className="truncate">مجلد كروكي الفندق</span>
+                      </span>
+                      {(templateImages['croquis:hajj'] || templateImages['croquis:umrah']) && (
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" title="مرفوع" />
+                      )}
+                    </button>
+
                     {!isGuest && (
                       <button
                         type="button"
                         onClick={() => setShowAddCert((p) => !p)}
-                        className="min-h-[36px] px-3 py-1.5 rounded-lg border border-dashed border-teal-400/50 bg-teal-500/10 hover:bg-teal-500/20 text-teal-200 text-xs font-bold flex items-center gap-1 transition-colors"
+                        className="min-h-[40px] px-3 py-2 rounded-xl border border-dashed border-teal-400/50 bg-teal-500/10 hover:bg-teal-500/20 text-teal-200 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
                       >
-                        <Plus className="w-3.5 h-3.5" />
+                        <FolderPlus className="w-4 h-4 shrink-0" />
                         <span>إضافة شهادة / تصريح</span>
                       </button>
                     )}
@@ -592,12 +668,14 @@ export function SettingsTemplatesModal({
                   </div>
 
                   {activeCustomUrl ? (
-                    <div className="rounded-xl overflow-hidden bg-white border border-white/20 flex items-center justify-center">
-                      <img
-                        src={activeCustomUrl}
-                        alt={activeTarget.label}
-                        className="max-h-80 w-auto max-w-full object-contain block mx-auto"
-                      />
+                    <div className="flex items-center justify-center">
+                      <div className="w-fit max-w-full rounded-xl overflow-hidden bg-white border border-white/20 shadow-lg">
+                        <img
+                          src={activeCustomUrl}
+                          alt={activeTarget.label}
+                          className="max-h-96 w-auto max-w-full block"
+                        />
+                      </div>
                     </div>
                   ) : (
                     <div className="rounded-xl border border-dashed border-white/15 bg-[#121C1B] py-8 px-4 text-center space-y-1.5">

@@ -498,14 +498,14 @@ function trimWhiteBordersFromCanvas(sourceCanvas: HTMLCanvasElement): HTMLCanvas
   let maxX = -1;
   let maxY = -1;
 
-  // Detect any pixel noticeably darker than pure white background
-  const threshold = 245;
+  // Detect any pixel noticeably darker than white background without leaving pale scanner halos
+  const threshold = 242;
   for (let y = 0; y < h; y++) {
     const rowOffset = y * w * 4;
     for (let x = 0; x < w; x++) {
       const i = rowOffset + x * 4;
       const a = data[i + 3];
-      if (a === 0) continue;
+      if (a < 20) continue;
       if (data[i] < threshold || data[i + 1] < threshold || data[i + 2] < threshold) {
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
@@ -519,8 +519,8 @@ function trimWhiteBordersFromCanvas(sourceCanvas: HTMLCanvasElement): HTMLCanvas
     return sourceCanvas;
   }
 
-  // Keep a tiny 2px guard so outer document borders are never clipped
-  const pad = 2;
+  // Keep a 1px guard so outer document edges stay crisp without excess white bars
+  const pad = 1;
   const cropX = Math.max(0, minX - pad);
   const cropY = Math.max(0, minY - pad);
   const cropRight = Math.min(w - 1, maxX + pad);
@@ -528,7 +528,7 @@ function trimWhiteBordersFromCanvas(sourceCanvas: HTMLCanvasElement): HTMLCanvas
   const cropW = cropRight - cropX + 1;
   const cropH = cropBottom - cropY + 1;
 
-  if (cropW < 20 || cropH < 20 || (cropW >= w - 4 && cropH >= h - 4)) {
+  if (cropW < 20 || cropH < 20 || (cropW >= w - 2 && cropH >= h - 2)) {
     return sourceCanvas;
   }
 

@@ -563,8 +563,12 @@ function normalizeCustodyReceipt(
   if (!raw || typeof raw !== 'object') return base;
   const s = (val: unknown, fallback = '') => (typeof val === 'string' ? val : fallback);
   const rawRows = Array.isArray(raw.rows) ? raw.rows : [];
+  const targetRowCount =
+    rawRows.length > 0
+      ? Math.max(1, Math.min(rawRows.length, 40))
+      : DEFAULT_CUSTODY_ROW_COUNT;
   const rows: CustodyReceiptRow[] = Array.from(
-    { length: Math.max(DEFAULT_CUSTODY_ROW_COUNT, Math.min(rawRows.length, 40)) },
+    { length: targetRowCount },
     (_, idx) => {
       const r = (rawRows[idx] && typeof rawRows[idx] === 'object'
         ? rawRows[idx]
@@ -3858,6 +3862,34 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
     });
   }, []);
 
+  const removeCustodyReceiptRow = useCallback(() => {
+    setStore((prev) => {
+      const currentCustody = normalizeCustodyReceipt(prev.current.custodyReceipt);
+      if (currentCustody.rows.length <= 1) return prev;
+      const removedRow = currentCustody.rows[currentCustody.rows.length - 1];
+      const rowHasContent = Boolean(
+        removedRow &&
+          (removedRow.itemDetails.trim() ||
+            removedRow.quantity.trim() ||
+            removedRow.condition.trim() ||
+            removedRow.value.trim() ||
+            removedRow.notes.trim())
+      );
+      return {
+        history: rowHasContent
+          ? pushUndo(prev.history, 'مسح صف من نموذج استلام عهدة', prev.current)
+          : prev.history,
+        current: {
+          ...prev.current,
+          custodyReceipt: {
+            ...currentCustody,
+            rows: currentCustody.rows.slice(0, -1),
+          },
+        },
+      };
+    });
+  }, []);
+
   const clearCustodyReceipt = useCallback(() => {
     setStore((prev) => {
       const snap = normalizeCustodyReceipt(prev.current.custodyReceipt);
@@ -5046,6 +5078,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
     updateCustodyReceipt,
     updateCustodyReceiptRow,
     addCustodyReceiptRow,
+    removeCustodyReceiptRow,
     clearCustodyReceipt,
     saveManagerRecord,
     loadManagerRecord,

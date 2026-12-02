@@ -41,12 +41,14 @@ export function CustomTemplateSheetView({
           </span>
         </div>
 
-        <div className="rounded-xl overflow-hidden bg-white max-w-[820px] mx-auto shadow-md">
-          <img
-            src={imageUrl}
-            alt={title}
-            className="w-full h-auto block"
-          />
+        <div className="flex justify-center">
+          <div className="w-fit max-w-[820px] max-w-full rounded-xl overflow-hidden bg-white shadow-md">
+            <img
+              src={imageUrl}
+              alt={title}
+              className="max-w-full h-auto block"
+            />
+          </div>
         </div>
       </div>
 

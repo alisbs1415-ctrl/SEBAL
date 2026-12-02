@@ -166,6 +166,9 @@ export function useAuth() {
         isStaticHostRef.current = true;
         return await loadFromRemoteClient();
       }
+      if (res.status >= 500 || (res.status === 401 && isServerlessNoDbHostRef.current)) {
+        return await loadFromRemoteClient();
+      }
       if (!res.ok) return vaultStaffNames;
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
@@ -312,8 +315,10 @@ export function useAuth() {
           body: JSON.stringify({ username, password, rememberMe }),
         });
 
-        if (isMissingApiBackendResponse(res)) {
-          isStaticHostRef.current = true;
+        if (isMissingApiBackendResponse(res) || res.status >= 500) {
+          if (isMissingApiBackendResponse(res)) {
+            isStaticHostRef.current = true;
+          }
           return await completeStaticLogin();
         }
 
@@ -349,10 +354,7 @@ export function useAuth() {
         });
         return { ok: true };
       } catch {
-        return {
-          ok: false,
-          error: 'تعذر الاتصال بالخادم للتحقق من كلمة المرور — تأكد من اتصال الإنترنت.',
-        };
+        return await completeStaticLogin();
       }
     },
     [persistSession]
@@ -390,9 +392,10 @@ export function useAuth() {
           isServerlessNoDbHostRef.current = true;
         }
         if (
-          res.status === 401 &&
-          isServerlessNoDbHostRef.current &&
-          data.error?.includes('انتهت الجلسة')
+          res.status >= 500 ||
+          (res.status === 401 &&
+            isServerlessNoDbHostRef.current &&
+            data.error?.includes('انتهت الجلسة'))
         ) {
           return await verifyManagerPinRemoteClient(pin);
         }
@@ -404,10 +407,7 @@ export function useAuth() {
         }
         return { ok: true };
       } catch {
-        return {
-          ok: false,
-          error: 'تعذر الاتصال بالخادم للتحقق من كلمة سر خاص المدير.',
-        };
+        return await verifyManagerPinRemoteClient(pin);
       }
     },
     [sessionToken]
@@ -445,9 +445,10 @@ export function useAuth() {
           isServerlessNoDbHostRef.current = true;
         }
         if (
-          res.status === 401 &&
-          isServerlessNoDbHostRef.current &&
-          data.error?.includes('انتهت الجلسة')
+          res.status >= 500 ||
+          (res.status === 401 &&
+            isServerlessNoDbHostRef.current &&
+            data.error?.includes('انتهت الجلسة'))
         ) {
           return await verifyTemplatesPinRemoteClient(pin);
         }
@@ -461,10 +462,7 @@ export function useAuth() {
         }
         return { ok: true };
       } catch {
-        return {
-          ok: false,
-          error: 'تعذر الاتصال بالخادم للتحقق من الرقم السري.',
-        };
+        return await verifyTemplatesPinRemoteClient(pin);
       }
     },
     [sessionToken]
@@ -506,9 +504,10 @@ export function useAuth() {
           isServerlessNoDbHostRef.current = true;
         }
         if (
-          res.status === 401 &&
-          isServerlessNoDbHostRef.current &&
-          data.error?.includes('انتهت الجلسة')
+          res.status >= 500 ||
+          (res.status === 401 &&
+            isServerlessNoDbHostRef.current &&
+            data.error?.includes('انتهت الجلسة'))
         ) {
           return await verifyVaultStaffPasswordRemoteClient(staffName, password);
         }
@@ -520,10 +519,7 @@ export function useAuth() {
         }
         return { ok: true, staffName: data.staffName || staffName };
       } catch {
-        return {
-          ok: false,
-          error: 'تعذر الاتصال بالخادم للتحقق من كلمة المرور.',
-        };
+        return await verifyVaultStaffPasswordRemoteClient(staffName, password);
       }
     },
     [sessionToken]

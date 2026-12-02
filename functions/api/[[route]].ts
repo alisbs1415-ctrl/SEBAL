@@ -343,6 +343,10 @@ async function fetchRemoteAuthConfig(env?: PagesEnv): Promise<RemoteAuthConfig |
     const response = await fetch(bustUrl, {
       method: 'GET',
       cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'SebalPlus-CloudflarePages/1.0',
+      },
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     if (response.ok) {
