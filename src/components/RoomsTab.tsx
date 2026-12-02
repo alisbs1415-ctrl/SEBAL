@@ -65,7 +65,6 @@ import {
 import { AccountsArchiveModal } from './AccountsArchiveModal';
 import { AccountsPrintSheet, AccountsSheet } from './AccountsSheet';
 import {
-  type CertificatesFolderTab,
   CertificatesPermitsPrintSheet,
   CertificatesPermitsSheet,
 } from './CertificatesPermitsSheet';
@@ -441,8 +440,6 @@ export function RoomsTab({
   const [custodyArchiveOpen, setCustodyArchiveOpen] = useState(false);
   const [deletedLogModalOpen, setDeletedLogModalOpen] = useState(false);
   const [activeCertId, setActiveCertId] = useState('');
-  const [activeCertFolder, setActiveCertFolder] =
-    useState<CertificatesFolderTab>('certificates');
 
   const effectiveCertId = useMemo(() => {
     if (activeCertId && certificates.some((c) => c.id === activeCertId)) {
@@ -1138,106 +1135,8 @@ export function RoomsTab({
       <CertificatesPermitsSheet
         certificates={certificates}
         activeCertId={effectiveCertId}
-        activeFolder={activeCertFolder}
         templateImages={templateImages}
         onSelectCert={setActiveCertId}
-        onSelectFolder={setActiveCertFolder}
-        leaveFolderContent={
-          templateImages.leave ? (
-            <CustomTemplateSheetView
-              title="طلب إجازة"
-              imageUrl={templateImages.leave}
-              isGuest={isGuest}
-              archiveCount={leaveArchive.length}
-              onPrint={() => {
-                window.focus();
-                window.print();
-              }}
-              onSaveArchive={handleSaveLeaveArchive}
-              onOpenArchive={() => setLeaveArchiveOpen(true)}
-            />
-          ) : (
-            <LeaveRequestSheet
-              leaveRequest={leaveRequest}
-              isGuest={isGuest}
-              archiveCount={leaveArchive.length}
-              onUpdate={onUpdateLeaveRequest}
-              onRequestClear={() => setConfirmClearLeave(true)}
-              onPrint={() => {
-                window.focus();
-                window.print();
-              }}
-              onSaveArchive={handleSaveLeaveArchive}
-              onOpenArchive={() => setLeaveArchiveOpen(true)}
-            />
-          )
-        }
-        croquisFolderContent={
-          templateImages[`croquis:${croquisMode}`] ? (
-            <CustomTemplateSheetView
-              title={
-                croquisMode === 'hajj'
-                  ? 'كروكي الحج — فندق سبال بلس'
-                  : 'كروكي العمرة — فندق سبال بلس'
-              }
-              imageUrl={templateImages[`croquis:${croquisMode}`]}
-              headerControls={
-                <div className="flex flex-wrap items-center justify-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setCroquisMode('hajj')}
-                    aria-pressed={croquisMode === 'hajj'}
-                    className={`inline-flex items-center gap-2.5 px-6 py-2.5 rounded-2xl border text-sm sm:text-base font-bold transition-colors shadow-sm ${
-                      croquisMode === 'hajj'
-                        ? 'border-[#4BB5A9]/80 bg-[#122422] text-white'
-                        : 'border-white/10 bg-[#141918] text-slate-300 hover:border-[#4BB5A9]/40 hover:text-white'
-                    }`}
-                  >
-                    <span
-                      className={`w-2.5 h-2.5 rounded-full ${
-                        croquisMode === 'hajj' ? 'bg-[#4BB5A9]' : 'bg-slate-600'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <span>كروكي الحج</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setCroquisMode('umrah')}
-                    aria-pressed={croquisMode === 'umrah'}
-                    className={`inline-flex items-center gap-2.5 px-6 py-2.5 rounded-2xl border text-sm sm:text-base font-bold transition-colors shadow-sm ${
-                      croquisMode === 'umrah'
-                        ? 'border-amber-400/80 bg-[#2B1E11] text-amber-200'
-                        : 'border-white/10 bg-[#141918] text-slate-300 hover:border-amber-400/40 hover:text-white'
-                    }`}
-                  >
-                    <span
-                      className={`w-2.5 h-2.5 rounded-full ${
-                        croquisMode === 'umrah' ? 'bg-[#F3B773]' : 'bg-slate-600'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <span>كروكي العمرة</span>
-                  </button>
-                </div>
-              }
-              onPrint={() => {
-                window.focus();
-                window.print();
-              }}
-            />
-          ) : (
-            <HotelCroquisSheet
-              mode={croquisMode}
-              onModeChange={setCroquisMode}
-              onPrint={() => {
-                window.focus();
-                window.print();
-              }}
-            />
-          )
-        }
         onPrint={() => {
           window.focus();
           window.print();
@@ -2280,29 +2179,12 @@ export function RoomsTab({
             <LeaveRequestPrintSheet leaveRequest={leaveRequest} />
           )
         ) : activeFinanceTab === 'certificates' ? (
-          activeCertFolder === 'leave' ? (
-            templateImages.leave ? (
-              <CustomTemplatePrintSheet title="طلب إجازة" imageUrl={templateImages.leave} />
-            ) : (
-              <LeaveRequestPrintSheet leaveRequest={leaveRequest} />
-            )
-          ) : activeCertFolder === 'croquis' ? (
-            templateImages[`croquis:${croquisMode}`] ? (
-              <CustomTemplatePrintSheet
-                title={croquisMode === 'hajj' ? 'كروكي الحج' : 'كروكي العمرة'}
-                imageUrl={templateImages[`croquis:${croquisMode}`]}
-              />
-            ) : (
-              <HotelCroquisPrintSheet mode={croquisMode} />
-            )
-          ) : (
-            <CertificatesPermitsPrintSheet
-              title={activeCertificate?.title || 'الشهادات والتصاريح'}
-              imageUrl={
-                activeCertificate ? templateImages[`cert:${activeCertificate.id}`] : undefined
-              }
-            />
-          )
+          <CertificatesPermitsPrintSheet
+            title={activeCertificate?.title || 'الشهادات والتصاريح'}
+            imageUrl={
+              activeCertificate ? templateImages[`cert:${activeCertificate.id}`] : undefined
+            }
+          />
         ) : activeFinanceTab === 'manager' && isManagerUnlocked ? (
           templateImages[`manager:${activeManagerSubTab}`] ? (
             <CustomTemplatePrintSheet

@@ -117,10 +117,23 @@ export function CustomTemplatePrintSheet({
   const [dims, setDims] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
   useEffect(() => {
+    if (!imageUrl) return;
+    let cancelled = false;
+    const probe = new window.Image();
+    probe.onload = () => {
+      if (!cancelled && probe.naturalWidth > 0 && probe.naturalHeight > 0) {
+        setDims({ w: probe.naturalWidth, h: probe.naturalHeight });
+      }
+    };
+    probe.src = imageUrl;
+
     const el = imgRef.current;
     if (el && el.complete && el.naturalWidth > 0) {
       setDims({ w: el.naturalWidth, h: el.naturalHeight });
     }
+    return () => {
+      cancelled = true;
+    };
   }, [imageUrl]);
 
   const isLandscape = dims.w > 0 && dims.h > 0 && dims.w > dims.h * 1.08;
@@ -143,11 +156,7 @@ export function CustomTemplatePrintSheet({
             setDims({ w: el.naturalWidth, h: el.naturalHeight });
           }
         }}
-        className={
-          isMultiPage
-            ? 'w-full h-auto block'
-            : 'w-full h-full object-contain block'
-        }
+        className="max-w-full h-auto mx-auto block"
       />
     </div>
   );
