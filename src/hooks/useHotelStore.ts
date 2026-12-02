@@ -76,7 +76,28 @@ import {
   normalizeDigits,
   sanitizeSafeTemplateImageUrl,
 } from '../utils/roomHelpers';
-import { isMissingApiBackendResponse } from '../utils/remoteAuthClient';
+import {
+  ALL_WORKSPACE_SECTIONS,
+  buildRtdbPatchForSections,
+  clearDirtySections,
+  computeSectionSnapshots,
+  decodeTemplateImagesFromRtdb,
+  fromRtdbArray,
+  hasCompletedInitialFirebaseMigration,
+  loadDirtySections,
+  loadLocalTombstones,
+  markDirtySections,
+  markInitialFirebaseMigrationDone,
+  mergeTombstones,
+  pushFirebaseWorkspacePatch,
+  readFirebaseWorkspaceOnce,
+  recordLocalTombstones,
+  removeLocalTombstones,
+  saveLocalTombstones,
+  subscribeFirebaseConnected,
+  subscribeFirebaseWorkspace,
+  type WorkspaceSectionKey,
+} from '../utils/firebaseSync';
 import {
   loadDurableSnapshot,
   saveDurableAppState,
@@ -86,7 +107,6 @@ import {
 const STORAGE_KEY = 'hotel_ops_state_v1';
 const HISTORY_KEY = 'hotel_ops_history_v1';
 const INIT_KEY = 'hotel_ops_initialized_v1';
-const DIRTY_SYNC_KEY = 'hotel_ops_dirty_sync_v1';
 const MANAGER_ARCHIVE_BACKUP_KEY = 'hotel_ops_manager_archive_v1';
 const MANAGER_ARCHIVE_DELETED_KEY = 'hotel_ops_manager_deleted_v1';
 const MANAGER_DELETED_RECORDS_KEY = 'hotel_ops_deleted_manager_records_v1';
@@ -227,7 +247,7 @@ function normalizePurchaseOrder(raw?: Partial<PurchaseOrderData> | null): Purcha
   const base = createEmptyPurchaseOrder();
   if (!raw || typeof raw !== 'object') return base;
   const s = (val: unknown, fallback = '') => (typeof val === 'string' ? val : fallback);
-  const rawRows = Array.isArray(raw.rows) ? raw.rows : [];
+  const rawRows = fromRtdbArray<Partial<PurchaseOrderRow>>(raw.rows);
   const rowCount =
     rawRows.length > 0
       ? Math.max(1, Math.min(rawRows.length, 60))
@@ -388,10 +408,10 @@ function normalizeEmployeeProfile(
   const s = (val: unknown, fallback = '') => (typeof val === 'string' ? val : fallback);
   const g = (val: unknown): EvalGrade =>
     VALID_EVAL_GRADES.has(val as EvalGrade) ? (val as EvalGrade) : '';
-  const rawEdu = Array.isArray(raw.educationRows) ? raw.educationRows : [];
-  const rawLang = Array.isArray(raw.languageRows) ? raw.languageRows : [];
-  const rawEmp = Array.isArray(raw.employmentRows) ? raw.employmentRows : [];
-  const rawRef = Array.isArray(raw.referenceRows) ? raw.referenceRows : [];
+  const rawEdu = fromRtdbArray<Partial<EmployeeProfileEducationRow>>(raw.educationRows);
+  const rawLang = fromRtdbArray<Partial<EmployeeProfileLanguageRow>>(raw.languageRows);
+  const rawEmp = fromRtdbArray<Partial<EmployeeProfileEmploymentRow>>(raw.employmentRows);
+  const rawRef = fromRtdbArray<Partial<EmployeeProfileReferenceRow>>(raw.referenceRows);
 
   return {
     dateEn: s(raw.dateEn),
@@ -562,7 +582,7 @@ function normalizeCustodyReceipt(
   const base = createEmptyCustodyReceipt();
   if (!raw || typeof raw !== 'object') return base;
   const s = (val: unknown, fallback = '') => (typeof val === 'string' ? val : fallback);
-  const rawRows = Array.isArray(raw.rows) ? raw.rows : [];
+  const rawRows = fromRtdbArray<Partial<CustodyReceiptRow>>(raw.rows);
   const targetRowCount =
     rawRows.length > 0
       ? Math.max(1, Math.min(rawRows.length, 40))
@@ -643,9 +663,15 @@ function normalizeFingerprintDeclaration(
 }
 
 function normalizeCertificates(raw?: unknown): CertificatePermitItem[] {
-  if (!Array.isArray(raw)) return createDefaultCertificates();
+  if (raw === undefined || raw === null) return createDefaultCertificates();
+  const source = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'object'
+      ? fromRtdbArray<unknown>(raw)
+      : null;
+  if (!source) return createDefaultCertificates();
   const s = (val: unknown) => (typeof val === 'string' ? val.trim() : '');
-  const list = raw
+  const list = source
     .filter(
       (item): item is CertificatePermitItem =>
         Boolean(item) &&
@@ -676,9 +702,10 @@ function normalizeTemplateImages(raw?: unknown): Record<string, string> {
 }
 
 function normalizeTemplateHistory(raw?: unknown): TemplateChangeEntry[] {
-  if (!Array.isArray(raw)) return [];
+  const source = fromRtdbArray<unknown>(raw);
+  if (source.length === 0) return [];
   const s = (val: unknown, fallback = '') => (typeof val === 'string' ? val : fallback);
-  return raw
+  return source
     .filter(
       (item): item is TemplateChangeEntry =>
         Boolean(item) &&
@@ -716,9 +743,10 @@ const VALID_MANAGER_FOLDERS = new Set<ManagerRecordFolder>([
 ]);
 
 function normalizeManagerArchive(raw?: unknown): ManagerSavedRecord[] {
-  if (!Array.isArray(raw)) return [];
+  const source = fromRtdbArray<unknown>(raw);
+  if (source.length === 0) return [];
   const s = (val: unknown, fallback = '') => (typeof val === 'string' ? val : fallback);
-  return raw
+  return source
     .filter(
       (item): item is ManagerSavedRecord =>
         Boolean(item) &&
@@ -929,9 +957,10 @@ function clearDeletedIdByKey(storageKey: string, id: string) {
 }
 
 function normalizeAccountsArchive(raw?: unknown): AccountsSavedRecord[] {
-  if (!Array.isArray(raw)) return [];
+  const source = fromRtdbArray<unknown>(raw);
+  if (source.length === 0) return [];
   const s = (val: unknown, fallback = '') => (typeof val === 'string' ? val : fallback);
-  return raw
+  return source
     .filter(
       (item): item is AccountsSavedRecord =>
         Boolean(item) &&
@@ -999,9 +1028,10 @@ function mergeAccountsArchives(
 }
 
 function normalizeLeaveArchive(raw?: unknown): LeaveSavedRecord[] {
-  if (!Array.isArray(raw)) return [];
+  const source = fromRtdbArray<unknown>(raw);
+  if (source.length === 0) return [];
   const s = (val: unknown, fallback = '') => (typeof val === 'string' ? val : fallback);
-  return raw
+  return source
     .filter(
       (item): item is LeaveSavedRecord =>
         Boolean(item) &&
@@ -1068,9 +1098,10 @@ function mergeLeaveArchives(
 }
 
 function normalizeCustodyArchive(raw?: unknown): CustodySavedRecord[] {
-  if (!Array.isArray(raw)) return [];
+  const source = fromRtdbArray<unknown>(raw);
+  if (source.length === 0) return [];
   const s = (val: unknown, fallback = '') => (typeof val === 'string' ? val : fallback);
-  return raw
+  return source
     .filter(
       (item): item is CustodySavedRecord =>
         Boolean(item) &&
@@ -1150,9 +1181,10 @@ const VALID_SNAPSHOT_KINDS = new Set<DeletedTableSnapshotPayload['kind']>([
 ]);
 
 function normalizeDeletedArchive(raw?: unknown): DeletedArchiveItem[] {
-  if (!Array.isArray(raw)) return [];
+  const source = fromRtdbArray<unknown>(raw);
+  if (source.length === 0) return [];
   const s = (val: unknown, fallback = '') => (typeof val === 'string' ? val : fallback);
-  return raw
+  return source
     .filter(
       (item): item is DeletedArchiveItem =>
         Boolean(item) &&
@@ -1195,11 +1227,13 @@ function normalizeDeletedArchive(raw?: unknown): DeletedArchiveItem[] {
         VALID_SNAPSHOT_KINDS.has(item.tableSnapshot.kind)
       ) {
         const ts = item.tableSnapshot;
+        const tsRooms = fromRtdbArray<RoomItem>(ts.rooms);
+        const tsCompanies = fromRtdbArray<Company>(ts.companies);
         out.tableSnapshot = {
           kind: ts.kind,
-          ...(Array.isArray(ts.rooms)
+          ...(tsRooms.length > 0
             ? {
-                rooms: ts.rooms
+                rooms: tsRooms
                   .filter(
                     (r): r is RoomItem =>
                       Boolean(r) && typeof r.id === 'string' && typeof r.number === 'string'
@@ -1207,9 +1241,9 @@ function normalizeDeletedArchive(raw?: unknown): DeletedArchiveItem[] {
                   .slice(0, 500),
               }
             : {}),
-          ...(Array.isArray(ts.companies)
+          ...(tsCompanies.length > 0
             ? {
-                companies: ts.companies
+                companies: tsCompanies
                   .filter(
                     (c): c is Company =>
                       Boolean(c) && typeof c.id === 'string' && typeof c.name === 'string'
@@ -1809,116 +1843,405 @@ function persistStoreToStorage(current: AppState, history: UndoEntry[]) {
   }
 }
 
-function markDirtySync(dirty: boolean) {
-  try {
-    if (dirty) {
-      localStorage.setItem(DIRTY_SYNC_KEY, '1');
-    } else {
-      localStorage.removeItem(DIRTY_SYNC_KEY);
+const VALID_ROOM_TYPES = new Set<RoomType>(['3', '4', '5', '6']);
+const VALID_ROOM_STATUSES = new Set<RoomStatus>(['distributed', 'available', 'departed']);
+
+function normalizeRoomsList(raw: unknown): RoomItem[] {
+  return fromRtdbArray<Partial<RoomItem>>(raw)
+    .filter(
+      (r): r is Partial<RoomItem> & { id: string; number: string } =>
+        Boolean(r) &&
+        typeof r === 'object' &&
+        typeof r.id === 'string' &&
+        Boolean(r.id.trim()) &&
+        typeof r.number === 'string' &&
+        Boolean(r.number.trim())
+    )
+    .slice(0, 600)
+    .map((r) => ({
+      id: r.id.trim(),
+      number: normalizeDigits(r.number).trim().toUpperCase(),
+      type: VALID_ROOM_TYPES.has(r.type as RoomType) ? (r.type as RoomType) : '3',
+      status: VALID_ROOM_STATUSES.has(r.status as RoomStatus)
+        ? (r.status as RoomStatus)
+        : 'available',
+      ...(typeof r.companyId === 'string' && r.companyId.trim()
+        ? { companyId: r.companyId.trim() }
+        : {}),
+      ...(r.hasKey ? { hasKey: true } : {}),
+      createdAt:
+        typeof r.createdAt === 'number' && Number.isFinite(r.createdAt)
+          ? r.createdAt
+          : Date.now(),
+      updatedAt:
+        typeof r.updatedAt === 'number' && Number.isFinite(r.updatedAt)
+          ? r.updatedAt
+          : Date.now(),
+    }));
+}
+
+function normalizeCompaniesList(raw: unknown): Company[] {
+  return fromRtdbArray<Partial<Company>>(raw)
+    .filter(
+      (c): c is Partial<Company> & { id: string; name: string } =>
+        Boolean(c) &&
+        typeof c === 'object' &&
+        typeof c.id === 'string' &&
+        Boolean(c.id.trim()) &&
+        typeof c.name === 'string' &&
+        Boolean(c.name.trim())
+    )
+    .slice(0, 150)
+    .map((c) => ({
+      id: c.id.trim(),
+      name: c.name.trim(),
+      createdAt:
+        typeof c.createdAt === 'number' && Number.isFinite(c.createdAt)
+          ? c.createdAt
+          : Date.now(),
+    }));
+}
+
+interface ParsedFirebaseWorkspace {
+  state: AppState;
+  deletedManagerRecords: ManagerSavedRecord[];
+  tombstones: Record<string, number>;
+  senderId: string;
+  updatedAt: number;
+}
+
+function parseFirebaseWorkspaceSnapshot(raw: Record<string, unknown>): ParsedFirebaseWorkspace {
+  const meta =
+    raw.meta && typeof raw.meta === 'object' && !Array.isArray(raw.meta)
+      ? (raw.meta as Record<string, unknown>)
+      : {};
+  const certificatesInitialized = Boolean(meta.certificatesInitialized || meta.initialized);
+  const rawSettings =
+    raw.settings && typeof raw.settings === 'object' && !Array.isArray(raw.settings)
+      ? (raw.settings as { operatorName?: unknown })
+      : {};
+  const rawVault =
+    raw.vault && typeof raw.vault === 'object' && !Array.isArray(raw.vault)
+      ? (raw.vault as Partial<Record<DenominationValue, number>>)
+      : {};
+
+  const certificates =
+    raw.certificates === undefined || raw.certificates === null
+      ? certificatesInitialized
+        ? []
+        : createDefaultCertificates()
+      : normalizeCertificates(fromRtdbArray(raw.certificates));
+
+  return {
+    state: {
+      rooms: normalizeRoomsList(raw.rooms),
+      companies: normalizeCompaniesList(raw.companies),
+      vault: { ...createEmptyVault(), ...rawVault },
+      accounts: normalizeAccountsSheet(raw.accounts as Partial<AccountsSheetData> | undefined),
+      leaveRequest: normalizeLeaveRequest(raw.leaveRequest as Partial<LeaveRequestData> | undefined),
+      purchaseOrder: normalizePurchaseOrder(
+        raw.purchaseOrder as Partial<PurchaseOrderData> | undefined
+      ),
+      workCommencement: normalizeWorkCommencement(
+        raw.workCommencement as Partial<WorkCommencementData> | undefined
+      ),
+      workCompletion: normalizeWorkCompletion(
+        raw.workCompletion as Partial<WorkCompletionData> | undefined
+      ),
+      salaryDeduction: normalizeSalaryDeduction(
+        raw.salaryDeduction as Partial<SalaryDeductionData> | undefined
+      ),
+      finalSettlement: normalizeFinalSettlement(
+        raw.finalSettlement as Partial<FinalSettlementData> | undefined
+      ),
+      employeeProfile: normalizeEmployeeProfile(
+        raw.employeeProfile as Partial<EmployeeProfileData> | undefined
+      ),
+      disbursementApproval: normalizeDisbursementApproval(
+        raw.disbursementApproval as Partial<DisbursementApprovalData> | undefined
+      ),
+      workerTermination: normalizeWorkerTermination(
+        raw.workerTermination as Partial<WorkerTerminationData> | undefined
+      ),
+      fingerprintDeclaration: normalizeFingerprintDeclaration(
+        raw.fingerprintDeclaration as Partial<FingerprintDeclarationData> | undefined
+      ),
+      custodyReceipt: normalizeCustodyReceipt(
+        raw.custodyReceipt as Partial<CustodyReceiptData> | undefined
+      ),
+      managerArchive: normalizeManagerArchive(raw.managerArchive),
+      accountsArchive: normalizeAccountsArchive(raw.accountsArchive),
+      leaveArchive: normalizeLeaveArchive(raw.leaveArchive),
+      custodyArchive: normalizeCustodyArchive(raw.custodyArchive),
+      deletedArchive: normalizeDeletedArchive(raw.deletedArchive),
+      certificates,
+      templateImages: normalizeTemplateImages(decodeTemplateImagesFromRtdb(raw.templateImages)),
+      templateHistory: normalizeTemplateHistory(raw.templateHistory),
+      settings: {
+        operatorName:
+          typeof rawSettings.operatorName === 'string' && rawSettings.operatorName.trim()
+            ? rawSettings.operatorName.trim()
+            : 'ali',
+      },
+    },
+    deletedManagerRecords: normalizeManagerArchive(raw.deletedManagerRecords).slice(0, 200),
+    tombstones: mergeTombstones(
+      raw.tombstones && typeof raw.tombstones === 'object'
+        ? (raw.tombstones as Record<string, unknown>)
+        : null,
+      null
+    ),
+    senderId: typeof meta.senderId === 'string' ? meta.senderId : '',
+    updatedAt: typeof meta.updatedAt === 'number' ? meta.updatedAt : 0,
+  };
+}
+
+function filterTombstonesMap(
+  map: Record<string, number>,
+  excludedIds: Set<string>
+): Record<string, number> {
+  if (excludedIds.size === 0) return map;
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(map)) {
+    if (!excludedIds.has(k)) {
+      out[k] = v;
     }
-  } catch {
-    // ignore
   }
+  return out;
 }
 
-function hasDirtySync(): boolean {
-  try {
-    return localStorage.getItem(DIRTY_SYNC_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
+function mergeWorkspaceForSync(params: {
+  remote: ParsedFirebaseWorkspace;
+  localState: AppState;
+  localDeletedMgr: ManagerSavedRecord[];
+  dirtySections: Set<WorkspaceSectionKey>;
+  isInitialMigration: boolean;
+  hadExistingLocalStorage: boolean;
+  tombstones: Record<string, number>;
+}): {
+  state: AppState;
+  deletedManagerRecords: ManagerSavedRecord[];
+} {
+  const {
+    remote,
+    localState,
+    localDeletedMgr,
+    dirtySections,
+    isInitialMigration,
+    hadExistingLocalStorage,
+    tombstones,
+  } = params;
+  const rs = remote.state;
+  const mergePreExistingArchives = isInitialMigration && hadExistingLocalStorage;
 
-function mergeOfflineWorkspace(serverState: AppState, localState: AppState): AppState {
-  // Union companies by id / lowercase name
-  const companyMap = new Map<string, Company>();
-  for (const c of serverState.companies) {
-    companyMap.set(c.id, c);
+  // Companies
+  let mergedCompanies = rs.companies;
+  if (dirtySections.has('companies')) {
+    const compMap = new Map<string, Company>();
+    for (const c of rs.companies) {
+      const tombTs = tombstones[`comp:${c.id}`];
+      if (!tombTs || c.createdAt > tombTs) {
+        compMap.set(c.id, c);
+      }
+    }
+    for (const c of localState.companies) {
+      const tombTs = tombstones[`comp:${c.id}`];
+      if (tombTs && c.createdAt <= tombTs) continue;
+      if (!compMap.has(c.id)) {
+        const sameName = Array.from(compMap.values()).find(
+          (rc) => rc.name.trim().toLowerCase() === c.name.trim().toLowerCase()
+        );
+        if (!sameName) {
+          compMap.set(c.id, c);
+        }
+      } else {
+        compMap.set(c.id, c);
+      }
+    }
+    mergedCompanies = Array.from(compMap.values());
   }
-  for (const c of localState.companies) {
-    if (!companyMap.has(c.id)) {
-      const sameName = Array.from(companyMap.values()).find(
-        (sc) => sc.name.trim().toLowerCase() === c.name.trim().toLowerCase()
-      );
-      if (!sameName) {
-        companyMap.set(c.id, c);
+
+  // Rooms
+  let mergedRooms = rs.rooms;
+  if (dirtySections.has('rooms')) {
+    const roomByNum = new Map<string, RoomItem>();
+    for (const r of rs.rooms) {
+      const tombTs = tombstones[`room:${r.id}`];
+      if (!tombTs || r.updatedAt > tombTs) {
+        roomByNum.set(r.number.toUpperCase(), r);
+      }
+    }
+    for (const r of localState.rooms) {
+      const tombTs = tombstones[`room:${r.id}`];
+      if (tombTs && r.updatedAt <= tombTs) continue;
+      const key = r.number.toUpperCase();
+      const existing = roomByNum.get(key);
+      if (!existing || r.updatedAt >= existing.updatedAt) {
+        roomByNum.set(key, r);
+      }
+    }
+    mergedRooms = Array.from(roomByNum.values());
+  }
+
+  // Archives
+  const mergedManagerArchive =
+    dirtySections.has('managerArchive') || mergePreExistingArchives
+      ? mergeManagerArchives(rs.managerArchive, localState.managerArchive, loadBackupArchive()).filter(
+          (item) => !tombstones[`mgr:${item.id}`]
+        )
+      : rs.managerArchive.filter((item) => !tombstones[`mgr:${item.id}`]);
+
+  const mergedAccountsArchive =
+    dirtySections.has('accountsArchive') || mergePreExistingArchives
+      ? mergeAccountsArchives(
+          rs.accountsArchive,
+          localState.accountsArchive,
+          loadBackupAccountsArchive()
+        ).filter((item) => !tombstones[`acc:${item.id}`])
+      : rs.accountsArchive.filter((item) => !tombstones[`acc:${item.id}`]);
+
+  const mergedLeaveArchive =
+    dirtySections.has('leaveArchive') || mergePreExistingArchives
+      ? mergeLeaveArchives(
+          rs.leaveArchive,
+          localState.leaveArchive,
+          loadBackupLeaveArchive()
+        ).filter((item) => !tombstones[`leave:${item.id}`])
+      : rs.leaveArchive.filter((item) => !tombstones[`leave:${item.id}`]);
+
+  const mergedCustodyArchive =
+    dirtySections.has('custodyArchive') || mergePreExistingArchives
+      ? mergeCustodyArchives(
+          rs.custodyArchive,
+          localState.custodyArchive,
+          loadBackupCustodyArchive()
+        ).filter((item) => !tombstones[`cust:${item.id}`])
+      : (rs.custodyArchive || []).filter((item) => !tombstones[`cust:${item.id}`]);
+
+  const mergedDeletedArchive =
+    dirtySections.has('deletedArchive') || mergePreExistingArchives
+      ? mergeDeletedArchives(
+          rs.deletedArchive,
+          localState.deletedArchive,
+          loadBackupDeletedArchive()
+        ).filter((item) => !tombstones[`del:${item.id}`])
+      : (rs.deletedArchive || []).filter((item) => !tombstones[`del:${item.id}`]);
+
+  let mergedDeletedManagerRecords = remote.deletedManagerRecords.filter(
+    (item) => !tombstones[`dmgr:${item.id}`]
+  );
+  if (dirtySections.has('deletedManagerRecords') || mergePreExistingArchives) {
+    const byId = new Map<string, ManagerSavedRecord>();
+    for (const rec of [...remote.deletedManagerRecords, ...localDeletedMgr]) {
+      if (!tombstones[`dmgr:${rec.id}`]) {
+        byId.set(rec.id, rec);
+      }
+    }
+    mergedDeletedManagerRecords = Array.from(byId.values())
+      .sort((a, b) => (b.deletedAt || b.savedAt) - (a.deletedAt || a.savedAt))
+      .slice(0, 200);
+  }
+
+  // Certificates
+  let mergedCertificates = rs.certificates || [];
+  if (dirtySections.has('certificates')) {
+    const certMap = new Map<string, CertificatePermitItem>();
+    for (const c of rs.certificates || []) {
+      if (!tombstones[`cert_item:${c.id}`]) {
+        certMap.set(c.id, c);
+      }
+    }
+    for (const c of localState.certificates || []) {
+      if (!tombstones[`cert_item:${c.id}`]) {
+        certMap.set(c.id, c);
+      }
+    }
+    mergedCertificates = Array.from(certMap.values()).slice(0, 60);
+  }
+
+  // Template images
+  let mergedTemplateImages = { ...(rs.templateImages || {}) };
+  if (dirtySections.has('templateImages')) {
+    const localTplImages = localState.templateImages || {};
+    mergedTemplateImages = {
+      ...(rs.templateImages || {}),
+      ...normalizeTemplateImages(localTplImages),
+    };
+    for (const key of Object.keys(mergedTemplateImages)) {
+      if (tombstones[`tpl:${key}`] && !localTplImages[key]) {
+        delete mergedTemplateImages[key];
+      }
+    }
+  } else if (mergePreExistingArchives) {
+    mergedTemplateImages = {
+      ...rs.templateImages,
+      ...normalizeTemplateImages(localState.templateImages),
+    };
+    for (const key of Object.keys(mergedTemplateImages)) {
+      if (tombstones[`tpl:${key}`]) {
+        delete mergedTemplateImages[key];
       }
     }
   }
 
-  // Merge rooms by normalized room number preferring latest updatedAt
-  const roomByNum = new Map<string, RoomItem>();
-  for (const r of serverState.rooms) {
-    roomByNum.set(r.number.toUpperCase(), r);
-  }
-  for (const r of localState.rooms) {
-    const key = r.number.toUpperCase();
-    const existing = roomByNum.get(key);
-    if (!existing || r.updatedAt > existing.updatedAt) {
-      roomByNum.set(key, r);
-    }
-  }
-
-  const mergedArchive = mergeManagerArchives(
-    serverState.managerArchive,
-    localState.managerArchive,
-    loadBackupArchive()
-  );
-  const mergedAccountsArchive = mergeAccountsArchives(
-    serverState.accountsArchive,
-    localState.accountsArchive,
-    loadBackupAccountsArchive()
-  );
-  const mergedLeaveArchive = mergeLeaveArchives(
-    serverState.leaveArchive,
-    localState.leaveArchive,
-    loadBackupLeaveArchive()
-  );
-  const mergedCustodyArchive = mergeCustodyArchives(
-    serverState.custodyArchive,
-    localState.custodyArchive,
-    loadBackupCustodyArchive()
-  );
-  const mergedDeletedArchive = mergeDeletedArchives(
-    serverState.deletedArchive,
-    localState.deletedArchive,
-    loadBackupDeletedArchive()
-  );
-
-  return {
-    rooms: Array.from(roomByNum.values()),
-    companies: Array.from(companyMap.values()),
-    vault: localState.vault,
-    accounts: normalizeAccountsSheet(localState.accounts),
-    leaveRequest: normalizeLeaveRequest(localState.leaveRequest),
-    purchaseOrder: normalizePurchaseOrder(localState.purchaseOrder),
-    workCommencement: normalizeWorkCommencement(localState.workCommencement),
-    workCompletion: normalizeWorkCompletion(localState.workCompletion),
-    salaryDeduction: normalizeSalaryDeduction(localState.salaryDeduction),
-    finalSettlement: normalizeFinalSettlement(localState.finalSettlement),
-    employeeProfile: normalizeEmployeeProfile(localState.employeeProfile),
-    disbursementApproval: normalizeDisbursementApproval(localState.disbursementApproval),
-    workerTermination: normalizeWorkerTermination(localState.workerTermination),
-    fingerprintDeclaration: normalizeFingerprintDeclaration(localState.fingerprintDeclaration),
-    custodyReceipt: normalizeCustodyReceipt(localState.custodyReceipt),
-    managerArchive: mergedArchive,
+  const state: AppState = {
+    rooms: mergedRooms,
+    companies: mergedCompanies,
+    vault: dirtySections.has('vault') ? localState.vault : rs.vault,
+    accounts: dirtySections.has('accounts')
+      ? normalizeAccountsSheet(localState.accounts)
+      : rs.accounts,
+    leaveRequest: dirtySections.has('leaveRequest')
+      ? normalizeLeaveRequest(localState.leaveRequest)
+      : rs.leaveRequest,
+    purchaseOrder: dirtySections.has('purchaseOrder')
+      ? normalizePurchaseOrder(localState.purchaseOrder)
+      : rs.purchaseOrder,
+    workCommencement: dirtySections.has('workCommencement')
+      ? normalizeWorkCommencement(localState.workCommencement)
+      : rs.workCommencement,
+    workCompletion: dirtySections.has('workCompletion')
+      ? normalizeWorkCompletion(localState.workCompletion)
+      : rs.workCompletion,
+    salaryDeduction: dirtySections.has('salaryDeduction')
+      ? normalizeSalaryDeduction(localState.salaryDeduction)
+      : rs.salaryDeduction,
+    finalSettlement: dirtySections.has('finalSettlement')
+      ? normalizeFinalSettlement(localState.finalSettlement)
+      : rs.finalSettlement,
+    employeeProfile: dirtySections.has('employeeProfile')
+      ? normalizeEmployeeProfile(localState.employeeProfile)
+      : rs.employeeProfile,
+    disbursementApproval: dirtySections.has('disbursementApproval')
+      ? normalizeDisbursementApproval(localState.disbursementApproval)
+      : rs.disbursementApproval,
+    workerTermination: dirtySections.has('workerTermination')
+      ? normalizeWorkerTermination(localState.workerTermination)
+      : rs.workerTermination,
+    fingerprintDeclaration: dirtySections.has('fingerprintDeclaration')
+      ? normalizeFingerprintDeclaration(localState.fingerprintDeclaration)
+      : rs.fingerprintDeclaration,
+    custodyReceipt: dirtySections.has('custodyReceipt')
+      ? normalizeCustodyReceipt(localState.custodyReceipt)
+      : rs.custodyReceipt,
+    managerArchive: mergedManagerArchive,
     accountsArchive: mergedAccountsArchive,
     leaveArchive: mergedLeaveArchive,
     custodyArchive: mergedCustodyArchive,
     deletedArchive: mergedDeletedArchive,
-    certificates:
-      localState.certificates !== undefined
-        ? normalizeCertificates(localState.certificates)
-        : normalizeCertificates(serverState.certificates),
-    templateImages: {
-      ...normalizeTemplateImages(serverState.templateImages),
-      ...normalizeTemplateImages(localState.templateImages),
-    },
-    templateHistory:
-      (localState.templateHistory || []).length > 0
+    certificates: mergedCertificates,
+    templateImages: mergedTemplateImages,
+    templateHistory: dirtySections.has('templateHistory')
+      ? normalizeTemplateHistory(localState.templateHistory)
+      : mergePreExistingArchives && (rs.templateHistory || []).length === 0
         ? normalizeTemplateHistory(localState.templateHistory)
-        : normalizeTemplateHistory(serverState.templateHistory),
-    settings: localState.settings,
+        : rs.templateHistory,
+    settings: dirtySections.has('settings') ? localState.settings : rs.settings,
+  };
+
+  return {
+    state,
+    deletedManagerRecords: mergedDeletedManagerRecords,
   };
 }
 
@@ -1933,29 +2256,66 @@ function pushUndo(history: UndoEntry[], label: string, snapshot: AppState): Undo
 }
 
 export function useHotelStore(options: UseHotelStoreOptions = {}) {
-  const {
-    isAuthenticated = false,
-    isGuest = false,
-    sessionToken = null,
-    onServerAuthRequired,
-  } = options;
+  const { isAuthenticated = false, isGuest = false } = options;
 
-  const [store, setStore] = useState<{ current: AppState; history: UndoEntry[] }>(() => ({
-    current: loadStateFromStorage(),
-    history: loadHistoryFromStorage(),
-  }));
+  const hadExistingLocalStorageRef = useRef<boolean>(false);
+  const [store, setStore] = useState<{ current: AppState; history: UndoEntry[] }>(() => {
+    try {
+      hadExistingLocalStorageRef.current = Boolean(
+        localStorage.getItem(INIT_KEY) && localStorage.getItem(STORAGE_KEY)
+      );
+    } catch {
+      hadExistingLocalStorageRef.current = false;
+    }
+    return {
+      current: loadStateFromStorage(),
+      history: loadHistoryFromStorage(),
+    };
+  });
   const [deletedManagerRecords, setDeletedManagerRecords] = useState<ManagerSavedRecord[]>(() =>
     loadDeletedManagerRecords()
   );
   const storeRef = useRef(store);
   storeRef.current = store;
+  const deletedManagerRecordsRef = useRef(deletedManagerRecords);
+  deletedManagerRecordsRef.current = deletedManagerRecords;
 
   const clientIdRef = useRef<string>(generateId('cli'));
   const didMountRef = useRef(false);
   const isRemoteApplyRef = useRef(false);
-  const wsRef = useRef<WebSocket | null>(null);
   const syncTimerRef = useRef<number | null>(null);
-  const serverSyncSupportedRef = useRef(true);
+  const immediateFlushRef = useRef(false);
+  const prevStoreRef = useRef(store);
+  const prevDeletedMgrRef = useRef(deletedManagerRecords);
+  const prevSnapshotsRef = useRef<Record<WorkspaceSectionKey, string> | null>(null);
+  const pendingRemovedTombstonesRef = useRef<Set<string>>(new Set());
+  const pushInFlightRef = useRef(false);
+  const pushQueuedRef = useRef(false);
+  const reconcileInFlightRef = useRef(false);
+  const hasInitialRemoteSyncRef = useRef(false);
+  const mutationSeqRef = useRef(0);
+
+  if (prevSnapshotsRef.current === null) {
+    prevSnapshotsRef.current = computeSectionSnapshots(store.current, deletedManagerRecords);
+  }
+
+  const markTombstones = useCallback((ids: string[]) => {
+    const clean = ids.map((id) => id.trim()).filter(Boolean);
+    if (clean.length === 0) return;
+    recordLocalTombstones(clean);
+    for (const id of clean) {
+      pendingRemovedTombstonesRef.current.delete(id);
+    }
+  }, []);
+
+  const unmarkTombstones = useCallback((ids: string[]) => {
+    const clean = ids.map((id) => id.trim()).filter(Boolean);
+    if (clean.length === 0) return;
+    removeLocalTombstones(clean);
+    for (const id of clean) {
+      pendingRemovedTombstonesRef.current.add(id);
+    }
+  }, []);
 
   // Hydrate durable IndexedDB archives & state on mount (protects against cache clears/quota/updates)
   useEffect(() => {
@@ -1964,9 +2324,12 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       if (cancelled) return;
       if (snapshot.deletedManagerRecords.length > 0) {
         setDeletedManagerRecords((prev) => {
+          const tombstones = loadLocalTombstones();
           const byId = new Map<string, ManagerSavedRecord>();
           for (const rec of [...snapshot.deletedManagerRecords, ...prev]) {
-            byId.set(rec.id, rec);
+            if (!tombstones[`dmgr:${rec.id}`]) {
+              byId.set(rec.id, rec);
+            }
           }
           const merged = Array.from(byId.values())
             .sort((a, b) => (b.deletedAt || b.savedAt) - (a.deletedAt || a.savedAt))
@@ -1980,14 +2343,25 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
 
       setStore((prev) => {
         const cur = prev.current;
-        const mergedManager = mergeManagerArchives(idbState.managerArchive, cur.managerArchive);
+        const tombstones = loadLocalTombstones();
+        const mergedManager = mergeManagerArchives(idbState.managerArchive, cur.managerArchive).filter(
+          (item) => !tombstones[`mgr:${item.id}`]
+        );
         const mergedAccounts = mergeAccountsArchives(
           idbState.accountsArchive,
           cur.accountsArchive
+        ).filter((item) => !tombstones[`acc:${item.id}`]);
+        const mergedLeave = mergeLeaveArchives(idbState.leaveArchive, cur.leaveArchive).filter(
+          (item) => !tombstones[`leave:${item.id}`]
         );
-        const mergedLeave = mergeLeaveArchives(idbState.leaveArchive, cur.leaveArchive);
-        const mergedCustody = mergeCustodyArchives(idbState.custodyArchive, cur.custodyArchive);
-        const mergedDeleted = mergeDeletedArchives(idbState.deletedArchive, cur.deletedArchive);
+        const mergedCustody = mergeCustodyArchives(
+          idbState.custodyArchive,
+          cur.custodyArchive
+        ).filter((item) => !tombstones[`cust:${item.id}`]);
+        const mergedDeleted = mergeDeletedArchives(
+          idbState.deletedArchive,
+          cur.deletedArchive
+        ).filter((item) => !tombstones[`del:${item.id}`]);
 
         const archiveChanged =
           mergedManager.length !== cur.managerArchive.length ||
@@ -2000,6 +2374,11 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
           ...normalizeTemplateImages(idbState.templateImages),
           ...normalizeTemplateImages(cur.templateImages),
         };
+        for (const k of Object.keys(mergedTemplateImages)) {
+          if (tombstones[`tpl:${k}`]) {
+            delete mergedTemplateImages[k];
+          }
+        }
         const templatesChanged =
           Object.keys(mergedTemplateImages).length > Object.keys(cur.templateImages || {}).length;
 
@@ -2032,138 +2411,162 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
     };
   }, []);
 
-  useEffect(() => {
-    if (sessionToken) {
-      serverSyncSupportedRef.current = true;
+  const flushDirtyToFirebase = useCallback(async () => {
+    if (!isAuthenticated || isGuest) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return;
     }
-  }, [sessionToken]);
+    if (pushInFlightRef.current) {
+      pushQueuedRef.current = true;
+      return;
+    }
 
-  const pushWorkspaceToServer = useCallback(
-    async (nextState: AppState, nextHistory: UndoEntry[]) => {
-      if (!isAuthenticated || isGuest || !serverSyncSupportedRef.current) return;
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        markDirtySync(true);
-        return;
-      }
+    pushInFlightRef.current = true;
+    try {
+      do {
+        pushQueuedRef.current = false;
+        const dirty = loadDirtySections();
+        const removedTombs = Array.from(pendingRemovedTombstonesRef.current);
+        if (dirty.size === 0 && removedTombs.length === 0) {
+          break;
+        }
 
-      const ws = wsRef.current;
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        try {
-          ws.send(
-            JSON.stringify({
-              type: 'workspace:sync',
-              clientId: clientIdRef.current,
-              state: nextState,
-              history: nextHistory,
-            })
-          );
-          markDirtySync(false);
-          return;
-        } catch {
-          // fall through to HTTP PUT
-        }
-      }
+        const currentApp = storeRef.current.current;
+        const currentDeletedMgr = deletedManagerRecordsRef.current;
+        const pushedSnapshots = computeSectionSnapshots(currentApp, currentDeletedMgr);
+        const tombstones = loadLocalTombstones();
+        const patch = buildRtdbPatchForSections(
+          currentApp,
+          currentDeletedMgr,
+          dirty,
+          tombstones,
+          clientIdRef.current,
+          removedTombs
+        );
 
-      try {
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-        };
-        if (sessionToken) {
-          headers.Authorization = `Bearer ${sessionToken}`;
+        await pushFirebaseWorkspacePatch(patch);
+
+        for (const id of removedTombs) {
+          pendingRemovedTombstonesRef.current.delete(id);
         }
-        const res = await fetch('/api/workspace', {
-          method: 'PUT',
-          credentials: 'same-origin',
-          headers,
-          body: JSON.stringify({
-            state: nextState,
-            history: nextHistory,
-            senderId: clientIdRef.current,
-          }),
-        });
-        if (isMissingApiBackendResponse(res)) {
-          serverSyncSupportedRef.current = false;
-          markDirtySync(false);
-          return;
-        }
-        if (res.status === 401) {
-          serverSyncSupportedRef.current = false;
-          onServerAuthRequired?.();
-          markDirtySync(true);
-          return;
-        }
-        if (res.ok) {
-          const data = (await res.json().catch(() => ({}))) as { persistent?: boolean };
-          if (data.persistent === false) {
-            serverSyncSupportedRef.current = false;
+
+        const latestSnapshots = computeSectionSnapshots(
+          storeRef.current.current,
+          deletedManagerRecordsRef.current
+        );
+        const cleanKeys: WorkspaceSectionKey[] = [];
+        for (const key of dirty) {
+          if (latestSnapshots[key] === pushedSnapshots[key]) {
+            cleanKeys.push(key);
+          } else {
+            pushQueuedRef.current = true;
           }
-          markDirtySync(false);
-        } else {
-          markDirtySync(true);
         }
-      } catch {
-        markDirtySync(true);
-      }
+        if (cleanKeys.length > 0) {
+          clearDirtySections(cleanKeys);
+        }
+      } while (pushQueuedRef.current);
+    } catch {
+      // Offline or transient Firebase write failure: dirty sections remain in localStorage for auto-sync
+    } finally {
+      pushInFlightRef.current = false;
+    }
+  }, [isAuthenticated, isGuest]);
+
+  const applyRemoteSnapshotLocally = useCallback(
+    (nextState: AppState, nextDeletedMgr: ManagerSavedRecord[], nextHistory?: UndoEntry[]) => {
+      const historyToKeep = nextHistory ?? storeRef.current.history;
+      const nextStore = {
+        current: nextState,
+        history: historyToKeep,
+      };
+      isRemoteApplyRef.current = true;
+      storeRef.current = nextStore;
+      deletedManagerRecordsRef.current = nextDeletedMgr;
+      prevSnapshotsRef.current = computeSectionSnapshots(nextState, nextDeletedMgr);
+      persistStoreToStorage(nextState, historyToKeep);
+      saveDeletedManagerRecords(nextDeletedMgr);
+      setStore(nextStore);
+      setDeletedManagerRecords(nextDeletedMgr);
     },
-    [isAuthenticated, isGuest, sessionToken, onServerAuthRequired]
+    []
   );
 
-  // Persist locally on every change and emit sync for local edits
+  // Persist locally on every change and schedule differential Firebase sync for local edits
   useEffect(() => {
-    persistStoreToStorage(store.current, store.history);
+    if (prevStoreRef.current !== store) {
+      prevStoreRef.current = store;
+      persistStoreToStorage(store.current, store.history);
+    }
+    if (prevDeletedMgrRef.current !== deletedManagerRecords) {
+      prevDeletedMgrRef.current = deletedManagerRecords;
+      saveDeletedManagerRecords(deletedManagerRecords);
+    }
+
+    const nextSnapshots = computeSectionSnapshots(store.current, deletedManagerRecords);
+    const prevSnapshots = prevSnapshotsRef.current;
+    const changedKeys: WorkspaceSectionKey[] = [];
+    if (prevSnapshots) {
+      for (const key of ALL_WORKSPACE_SECTIONS) {
+        if (nextSnapshots[key] !== prevSnapshots[key]) {
+          changedKeys.push(key);
+        }
+      }
+    }
+    prevSnapshotsRef.current = nextSnapshots;
 
     if (!didMountRef.current) {
       didMountRef.current = true;
       return;
     }
+
     if (isRemoteApplyRef.current) {
       isRemoteApplyRef.current = false;
+      immediateFlushRef.current = false;
       return;
     }
 
-    if (!isAuthenticated || isGuest) return;
-    markDirtySync(true);
+    if (!isAuthenticated || isGuest) {
+      immediateFlushRef.current = false;
+      return;
+    }
+
+    const shouldFlushImmediate = immediateFlushRef.current;
+    immediateFlushRef.current = false;
+
+    if (changedKeys.length === 0 && pendingRemovedTombstonesRef.current.size === 0) {
+      return;
+    }
+
+    mutationSeqRef.current += 1;
+    if (changedKeys.length > 0) {
+      markDirtySections(changedKeys);
+    }
 
     if (syncTimerRef.current) {
       window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
     }
-    syncTimerRef.current = window.setTimeout(() => {
-      void pushWorkspaceToServer(storeRef.current.current, storeRef.current.history);
-    }, 120);
-  }, [store, isAuthenticated, isGuest, pushWorkspaceToServer]);
 
-  // Flush local storage + keepalive server sync before page closes/hides
+    if (shouldFlushImmediate) {
+      void flushDirtyToFirebase();
+    } else {
+      syncTimerRef.current = window.setTimeout(() => {
+        syncTimerRef.current = null;
+        void flushDirtyToFirebase();
+      }, 90);
+    }
+  }, [store, deletedManagerRecords, isAuthenticated, isGuest, flushDirtyToFirebase]);
+
+  // Flush local storage & pending Firebase edits before page closes/hides
   useEffect(() => {
     const flushNow = () => {
       persistStoreToStorage(storeRef.current.current, storeRef.current.history);
-      if (
-        isAuthenticated &&
-        !isGuest &&
-        serverSyncSupportedRef.current &&
-        hasDirtySync()
-      ) {
-        try {
-          const headers: Record<string, string> = {
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'XMLHttpRequest',
-          };
-          if (sessionToken) {
-            headers.Authorization = `Bearer ${sessionToken}`;
-          }
-          void fetch('/api/workspace', {
-            method: 'PUT',
-            credentials: 'same-origin',
-            keepalive: true,
-            headers,
-            body: JSON.stringify({
-              state: storeRef.current.current,
-              history: storeRef.current.history,
-              senderId: clientIdRef.current,
-            }),
-          });
-        } catch {
-          // ignore unload flush errors
+      saveDeletedManagerRecords(deletedManagerRecordsRef.current);
+      if (isAuthenticated && !isGuest) {
+        const dirty = loadDirtySections();
+        if (dirty.size > 0 || pendingRemovedTombstonesRef.current.size > 0) {
+          void flushDirtyToFirebase();
         }
       }
     };
@@ -2180,329 +2583,285 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       window.removeEventListener('beforeunload', flushNow);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [isAuthenticated, isGuest, sessionToken]);
+  }, [isAuthenticated, isGuest, flushDirtyToFirebase]);
 
-  // Connect WebSocket for live multi-device synchronization
+  // Real-time Firebase Realtime Database synchronization + offline reconnect reconciliation
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated) {
+      hasInitialRemoteSyncRef.current = false;
+      return;
+    }
 
     let disposed = false;
-    let reconnectTimer: number | null = null;
-    let attempt = 0;
+    let wasConnected = false;
 
-    const applyIncomingSnapshot = (
-      serverState: AppState,
-      serverHistory: UndoEntry[],
-      isInitial: boolean
-    ) => {
-      if (isInitial && !isGuest && hasDirtySync()) {
-        const mergedState = mergeOfflineWorkspace(serverState, storeRef.current.current);
-        const mergedHistory =
-          storeRef.current.history.length > 0 ? storeRef.current.history : serverHistory;
-        isRemoteApplyRef.current = true;
-        persistStoreToStorage(mergedState, mergedHistory);
-        setStore({ current: mergedState, history: mergedHistory });
-        void pushWorkspaceToServer(mergedState, mergedHistory);
-        return;
-      }
+    const reconcileAndPushOfflineEdits = async () => {
+      if (disposed || isGuest || reconcileInFlightRef.current) return;
+      const dirty = loadDirtySections();
+      if (dirty.size === 0 && pendingRemovedTombstonesRef.current.size === 0) return;
 
-      const serverArchiveList = normalizeManagerArchive(serverState.managerArchive);
-      const preservedArchive = isInitial
-        ? mergeManagerArchives(
-            serverArchiveList,
-            storeRef.current.current.managerArchive,
-            loadBackupArchive()
-          )
-        : serverArchiveList;
-
-      const serverAccountsArchive = normalizeAccountsArchive(serverState.accountsArchive);
-      const preservedAccountsArchive = isInitial
-        ? mergeAccountsArchives(
-            serverAccountsArchive,
-            storeRef.current.current.accountsArchive,
-            loadBackupAccountsArchive()
-          )
-        : serverAccountsArchive;
-
-      const serverLeaveArchive = normalizeLeaveArchive(serverState.leaveArchive);
-      const preservedLeaveArchive = isInitial
-        ? mergeLeaveArchives(
-            serverLeaveArchive,
-            storeRef.current.current.leaveArchive,
-            loadBackupLeaveArchive()
-          )
-        : serverLeaveArchive;
-
-      const serverCustodyArchive = normalizeCustodyArchive(serverState.custodyArchive);
-      const preservedCustodyArchive = isInitial
-        ? mergeCustodyArchives(
-            serverCustodyArchive,
-            storeRef.current.current.custodyArchive,
-            loadBackupCustodyArchive()
-          )
-        : serverCustodyArchive;
-
-      const serverDeletedArchive = normalizeDeletedArchive(serverState.deletedArchive);
-      const preservedDeletedArchive = isInitial
-        ? mergeDeletedArchives(
-            serverDeletedArchive,
-            storeRef.current.current.deletedArchive,
-            loadBackupDeletedArchive()
-          )
-        : serverDeletedArchive;
-
-      const serverArchiveIds = new Set(serverArchiveList.map((r) => r.id));
-      const serverAccIds = new Set(serverAccountsArchive.map((r) => r.id));
-      const serverLeaveIds = new Set(serverLeaveArchive.map((r) => r.id));
-      const serverCustodyIds = new Set(serverCustodyArchive.map((r) => r.id));
-      const serverDeletedIds = new Set(serverDeletedArchive.map((r) => r.id));
-      const localHadExtraArchive =
-        isInitial &&
-        (preservedArchive.some((r) => !serverArchiveIds.has(r.id)) ||
-          preservedAccountsArchive.some((r) => !serverAccIds.has(r.id)) ||
-          preservedLeaveArchive.some((r) => !serverLeaveIds.has(r.id)) ||
-          preservedCustodyArchive.some((r) => !serverCustodyIds.has(r.id)) ||
-          preservedDeletedArchive.some((r) => !serverDeletedIds.has(r.id)));
-
-      isRemoteApplyRef.current = true;
-      const normalizedState: AppState = {
-        rooms: Array.isArray(serverState.rooms) ? serverState.rooms : [],
-        companies: Array.isArray(serverState.companies) ? serverState.companies : [],
-        vault: { ...createEmptyVault(), ...(serverState.vault || {}) },
-        accounts: normalizeAccountsSheet(serverState.accounts),
-        leaveRequest: normalizeLeaveRequest(serverState.leaveRequest),
-        purchaseOrder: normalizePurchaseOrder(serverState.purchaseOrder),
-        workCommencement: normalizeWorkCommencement(serverState.workCommencement),
-        workCompletion: normalizeWorkCompletion(serverState.workCompletion),
-        salaryDeduction: normalizeSalaryDeduction(serverState.salaryDeduction),
-        finalSettlement: normalizeFinalSettlement(serverState.finalSettlement),
-        employeeProfile: normalizeEmployeeProfile(serverState.employeeProfile),
-        disbursementApproval: normalizeDisbursementApproval(serverState.disbursementApproval),
-        workerTermination: normalizeWorkerTermination(serverState.workerTermination),
-        fingerprintDeclaration: normalizeFingerprintDeclaration(serverState.fingerprintDeclaration),
-        custodyReceipt: normalizeCustodyReceipt(serverState.custodyReceipt),
-        managerArchive: preservedArchive,
-        accountsArchive: preservedAccountsArchive,
-        leaveArchive: preservedLeaveArchive,
-        custodyArchive: preservedCustodyArchive,
-        deletedArchive: preservedDeletedArchive,
-        certificates: normalizeCertificates(serverState.certificates),
-        templateImages: normalizeTemplateImages(serverState.templateImages),
-        templateHistory: normalizeTemplateHistory(serverState.templateHistory),
-        settings: {
-          operatorName: serverState.settings?.operatorName?.trim() || 'ali',
-        },
-      };
-      const normalizedHistory = Array.isArray(serverHistory)
-        ? serverHistory.slice(0, MAX_HISTORY)
-        : [];
-      persistStoreToStorage(normalizedState, normalizedHistory);
-      setStore({
-        current: normalizedState,
-        history: normalizedHistory,
-      });
-      if (localHadExtraArchive && !isGuest) {
-        void pushWorkspaceToServer(normalizedState, normalizedHistory);
-      } else {
-        markDirtySync(false);
-      }
-    };
-
-    const fetchInitialHttp = async (): Promise<boolean> => {
+      reconcileInFlightRef.current = true;
       try {
-        const headers: Record<string, string> = {};
-        if (sessionToken) {
-          headers.Authorization = `Bearer ${sessionToken}`;
-        }
-        const res = await fetch('/api/workspace', {
-          credentials: 'same-origin',
-          headers,
-        });
-        if (isMissingApiBackendResponse(res)) {
-          serverSyncSupportedRef.current = false;
-          markDirtySync(false);
-          return false;
-        }
-        if (res.status === 401) {
-          serverSyncSupportedRef.current = false;
-          onServerAuthRequired?.();
-          return false;
-        }
-        if (!res.ok || disposed) return false;
-        const data = (await res.json()) as {
-          persistent?: boolean;
-          state?: AppState | null;
-          history?: UndoEntry[];
-        };
-        if (data.persistent === false) {
-          serverSyncSupportedRef.current = false;
-          markDirtySync(false);
-          return false;
-        }
-        serverSyncSupportedRef.current = true;
-        if (data.state && !disposed) {
-          applyIncomingSnapshot(data.state, data.history || [], true);
-        }
-        return true;
-      } catch {
-        // offline
-        return false;
-      }
-    };
+        const raw = await readFirebaseWorkspaceOnce();
+        if (disposed) return;
 
-    const connectWs = () => {
-      if (disposed || !serverSyncSupportedRef.current) return;
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        return;
-      }
-
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws/sync`);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        attempt = 0;
-        if (sessionToken) {
-          ws.send(
-            JSON.stringify({
-              type: 'auth',
-              token: sessionToken,
-              clientId: clientIdRef.current,
-            })
-          );
-        }
-      };
-
-      ws.onmessage = (event) => {
-        try {
-          const msg = JSON.parse(String(event.data)) as {
-            type?: string;
-            state?: AppState;
-            history?: UndoEntry[];
-            senderId?: string;
-          };
-          if (msg.type === 'workspace:init' && msg.state) {
-            applyIncomingSnapshot(msg.state, msg.history || [], true);
-          } else if (
-            msg.type === 'workspace:updated' &&
-            msg.state &&
-            msg.senderId !== clientIdRef.current
-          ) {
-            applyIncomingSnapshot(msg.state, msg.history || [], false);
-          } else if (msg.type === 'workspace:ack') {
-            markDirtySync(false);
-          }
-        } catch {
-          // ignore malformed frames
-        }
-      };
-
-      ws.onclose = (ev) => {
-        if (wsRef.current === ws) {
-          wsRef.current = null;
-        }
-        if (disposed || !serverSyncSupportedRef.current) return;
-        if (ev.code === 4001) {
-          onServerAuthRequired?.();
+        if (!raw) {
+          markDirtySections(ALL_WORKSPACE_SECTIONS);
+          markInitialFirebaseMigrationDone();
+          await flushDirtyToFirebase();
           return;
         }
-        attempt += 1;
-        const delay = Math.min(5000, 1000 * attempt);
-        reconnectTimer = window.setTimeout(connectWs, delay);
-      };
 
-      ws.onerror = () => {
-        ws.close();
-      };
-    };
+        const remote = parseFirebaseWorkspaceSnapshot(raw);
+        const mergedTombstones = saveLocalTombstones(
+          filterTombstonesMap(
+            mergeTombstones(remote.tombstones, loadLocalTombstones()),
+            pendingRemovedTombstonesRef.current
+          )
+        );
 
-    const initSync = async () => {
-      const canUseServerSync = await fetchInitialHttp();
-      if (!disposed && canUseServerSync) {
-        connectWs();
+        const latestDirty = loadDirtySections();
+        const { state: mergedState, deletedManagerRecords: mergedDeletedMgr } =
+          mergeWorkspaceForSync({
+            remote,
+            localState: storeRef.current.current,
+            localDeletedMgr: deletedManagerRecordsRef.current,
+            dirtySections: latestDirty,
+            isInitialMigration: !hasCompletedInitialFirebaseMigration(),
+            hadExistingLocalStorage: hadExistingLocalStorageRef.current,
+            tombstones: mergedTombstones,
+          });
+
+        applyRemoteSnapshotLocally(mergedState, mergedDeletedMgr);
+        markInitialFirebaseMigrationDone();
+        await flushDirtyToFirebase();
+      } catch {
+        // Still offline or transient error; retry on next reconnect
+      } finally {
+        reconcileInFlightRef.current = false;
       }
     };
-    void initSync();
+
+    const unsubscribeWorkspace = subscribeFirebaseWorkspace((raw) => {
+      if (disposed) return;
+
+      // Empty Firebase database -> initialize with local workspace
+      if (!raw) {
+        hasInitialRemoteSyncRef.current = true;
+        if (!isGuest) {
+          markDirtySections(ALL_WORKSPACE_SECTIONS);
+          markInitialFirebaseMigrationDone();
+          void flushDirtyToFirebase();
+        }
+        return;
+      }
+
+      const remote = parseFirebaseWorkspaceSnapshot(raw);
+      const isInitial = !hasInitialRemoteSyncRef.current;
+      hasInitialRemoteSyncRef.current = true;
+
+      if (!isInitial && remote.senderId && remote.senderId === clientIdRef.current) {
+        return;
+      }
+
+      const mergedTombstones = saveLocalTombstones(
+        filterTombstonesMap(
+          mergeTombstones(remote.tombstones, loadLocalTombstones()),
+          pendingRemovedTombstonesRef.current
+        )
+      );
+
+      const dirty = isGuest ? new Set<WorkspaceSectionKey>() : loadDirtySections();
+      const needsInitialMigration =
+        isInitial && !isGuest && !hasCompletedInitialFirebaseMigration();
+
+      if (dirty.size === 0 && !needsInitialMigration) {
+        // Clean real-time update from another device
+        const cleanedManagerArchive = remote.state.managerArchive.filter(
+          (item) => !mergedTombstones[`mgr:${item.id}`]
+        );
+        const cleanedAccountsArchive = remote.state.accountsArchive.filter(
+          (item) => !mergedTombstones[`acc:${item.id}`]
+        );
+        const cleanedLeaveArchive = remote.state.leaveArchive.filter(
+          (item) => !mergedTombstones[`leave:${item.id}`]
+        );
+        const cleanedCustodyArchive = (remote.state.custodyArchive || []).filter(
+          (item) => !mergedTombstones[`cust:${item.id}`]
+        );
+        const cleanedDeletedArchive = (remote.state.deletedArchive || []).filter(
+          (item) => !mergedTombstones[`del:${item.id}`]
+        );
+        const cleanedDeletedMgr = remote.deletedManagerRecords.filter(
+          (item) => !mergedTombstones[`dmgr:${item.id}`]
+        );
+
+        const nextState: AppState = {
+          ...remote.state,
+          managerArchive: cleanedManagerArchive,
+          accountsArchive: cleanedAccountsArchive,
+          leaveArchive: cleanedLeaveArchive,
+          custodyArchive: cleanedCustodyArchive,
+          deletedArchive: cleanedDeletedArchive,
+        };
+
+        applyRemoteSnapshotLocally(nextState, cleanedDeletedMgr);
+        if (!isGuest) {
+          markInitialFirebaseMigrationDone();
+        }
+        return;
+      }
+
+      // Merge dirty local edits or pre-existing archives with remote snapshot
+      const { state: mergedState, deletedManagerRecords: mergedDeletedMgr } =
+        mergeWorkspaceForSync({
+          remote,
+          localState: storeRef.current.current,
+          localDeletedMgr: deletedManagerRecordsRef.current,
+          dirtySections: dirty,
+          isInitialMigration: needsInitialMigration,
+          hadExistingLocalStorage: hadExistingLocalStorageRef.current,
+          tombstones: mergedTombstones,
+        });
+
+      const mergedSnaps = computeSectionSnapshots(mergedState, mergedDeletedMgr);
+      const remoteSnaps = computeSectionSnapshots(remote.state, remote.deletedManagerRecords);
+      const sectionsToPush = new Set<WorkspaceSectionKey>(dirty);
+      for (const key of ALL_WORKSPACE_SECTIONS) {
+        if (mergedSnaps[key] !== remoteSnaps[key]) {
+          sectionsToPush.add(key);
+        }
+      }
+
+      applyRemoteSnapshotLocally(mergedState, mergedDeletedMgr);
+      markInitialFirebaseMigrationDone();
+
+      if (sectionsToPush.size > 0) {
+        markDirtySections(sectionsToPush);
+        void flushDirtyToFirebase();
+      } else {
+        clearDirtySections();
+      }
+    });
+
+    const unsubscribeConnected = subscribeFirebaseConnected((connected) => {
+      if (disposed) return;
+      if (connected && !wasConnected && !isGuest) {
+        void reconcileAndPushOfflineEdits();
+      }
+      wasConnected = connected;
+    });
 
     const handleOnline = () => {
-      void (async () => {
-        const canUseServerSync = await fetchInitialHttp();
-        if (
-          !disposed &&
-          canUseServerSync &&
-          (!wsRef.current || wsRef.current.readyState === WebSocket.CLOSED)
-        ) {
-          connectWs();
-        }
-      })();
+      if (!disposed && !isGuest) {
+        void reconcileAndPushOfflineEdits();
+      }
     };
     window.addEventListener('online', handleOnline);
 
     return () => {
       disposed = true;
       window.removeEventListener('online', handleOnline);
-      if (reconnectTimer) window.clearTimeout(reconnectTimer);
-      if (wsRef.current) {
-        wsRef.current.close();
-        wsRef.current = null;
-      }
+      unsubscribeWorkspace();
+      unsubscribeConnected();
     };
-  }, [isAuthenticated, isGuest, sessionToken, onServerAuthRequired, pushWorkspaceToServer]);
+  }, [isAuthenticated, isGuest, applyRemoteSnapshotLocally, flushDirtyToFirebase]);
 
-  const undoAction = useCallback((entryId?: string): string | null => {
-    let restoredLabel: string | null = null;
-    const currentHist = storeRef.current.history;
-    if (currentHist.length === 0) return null;
-    const idx = entryId ? currentHist.findIndex((h) => h.id === entryId) : 0;
-    if (idx < 0) return null;
-    const target = currentHist[idx];
-    restoredLabel = target.label;
+  const undoAction = useCallback(
+    (entryId?: string): string | null => {
+      let restoredLabel: string | null = null;
+      const currentHist = storeRef.current.history;
+      if (currentHist.length === 0) return null;
+      const idx = entryId ? currentHist.findIndex((h) => h.id === entryId) : 0;
+      if (idx < 0) return null;
+      const target = currentHist[idx];
+      restoredLabel = target.label;
 
-    // If the restored snapshot brings back any archived records that were previously marked deleted, clear those IDs
-    const restoredIds = new Set(
-      normalizeManagerArchive(target.snapshot.managerArchive).map((r) => r.id)
-    );
-    restoredIds.forEach((id) => clearDeletedArchiveId(id));
-    normalizeAccountsArchive(target.snapshot.accountsArchive).forEach((r) =>
-      clearDeletedIdByKey(ACCOUNTS_ARCHIVE_DELETED_KEY, r.id)
-    );
-    normalizeLeaveArchive(target.snapshot.leaveArchive).forEach((r) =>
-      clearDeletedIdByKey(LEAVE_ARCHIVE_DELETED_KEY, r.id)
-    );
-    normalizeCustodyArchive(target.snapshot.custodyArchive).forEach((r) =>
-      clearDeletedIdByKey(CUSTODY_ARCHIVE_DELETED_KEY, r.id)
-    );
-    setDeletedManagerRecords((prevDeleted) => {
-      const next = prevDeleted.filter((item) => !restoredIds.has(item.id));
-      saveDeletedManagerRecords(next);
-      return next;
-    });
+      const curState = storeRef.current.current;
+      const snapRooms = normalizeRoomsList(target.snapshot.rooms);
+      const snapCompanies = normalizeCompaniesList(target.snapshot.companies);
+      const snapMgr = normalizeManagerArchive(target.snapshot.managerArchive);
+      const snapAcc = normalizeAccountsArchive(target.snapshot.accountsArchive);
+      const snapLeave = normalizeLeaveArchive(target.snapshot.leaveArchive);
+      const snapCust = normalizeCustodyArchive(target.snapshot.custodyArchive);
+      const snapCerts = normalizeCertificates(target.snapshot.certificates);
+      const snapTplImages = normalizeTemplateImages(target.snapshot.templateImages);
 
-    setStore((prev) => {
-      if (prev.history.length === 0) return prev;
-      const targetIdx = entryId ? prev.history.findIndex((h) => h.id === entryId) : 0;
-      if (targetIdx < 0) return prev;
-      const entry = prev.history[targetIdx];
-      return {
-        current: {
-          ...entry.snapshot,
-          accounts: normalizeAccountsSheet(entry.snapshot.accounts),
-          disbursementApproval: normalizeDisbursementApproval(entry.snapshot.disbursementApproval),
-          workerTermination: normalizeWorkerTermination(entry.snapshot.workerTermination),
-          fingerprintDeclaration: normalizeFingerprintDeclaration(entry.snapshot.fingerprintDeclaration),
-          accountsArchive: normalizeAccountsArchive(entry.snapshot.accountsArchive),
-          leaveArchive: normalizeLeaveArchive(entry.snapshot.leaveArchive),
-          custodyArchive: normalizeCustodyArchive(entry.snapshot.custodyArchive),
-          deletedArchive: normalizeDeletedArchive(entry.snapshot.deletedArchive),
-          certificates: normalizeCertificates(entry.snapshot.certificates),
-          templateImages: normalizeTemplateImages(entry.snapshot.templateImages),
-          templateHistory: normalizeTemplateHistory(entry.snapshot.templateHistory),
-        },
-        history: prev.history.slice(targetIdx + 1),
-      };
-    });
-    return restoredLabel;
-  }, []);
+      // If the restored snapshot brings back any archived records that were previously marked deleted, clear those IDs
+      const restoredIds = new Set(snapMgr.map((r) => r.id));
+      restoredIds.forEach((id) => clearDeletedArchiveId(id));
+      snapAcc.forEach((r) => clearDeletedIdByKey(ACCOUNTS_ARCHIVE_DELETED_KEY, r.id));
+      snapLeave.forEach((r) => clearDeletedIdByKey(LEAVE_ARCHIVE_DELETED_KEY, r.id));
+      snapCust.forEach((r) => clearDeletedIdByKey(CUSTODY_ARCHIVE_DELETED_KEY, r.id));
+
+      const toUnmark: string[] = [
+        ...snapRooms.map((r) => `room:${r.id}`),
+        ...snapCompanies.map((c) => `comp:${c.id}`),
+        ...snapMgr.map((r) => `mgr:${r.id}`),
+        ...snapAcc.map((r) => `acc:${r.id}`),
+        ...snapLeave.map((r) => `leave:${r.id}`),
+        ...snapCust.map((r) => `cust:${r.id}`),
+        ...snapCerts.map((c) => `cert_item:${c.id}`),
+        ...Object.keys(snapTplImages).map((k) => `tpl:${k}`),
+      ];
+      unmarkTombstones(toUnmark);
+
+      const snapRoomIds = new Set(snapRooms.map((r) => r.id));
+      const snapCompIds = new Set(snapCompanies.map((c) => c.id));
+      const snapCertIds = new Set(snapCerts.map((c) => c.id));
+      const toMark: string[] = [
+        ...curState.rooms.filter((r) => !snapRoomIds.has(r.id)).map((r) => `room:${r.id}`),
+        ...curState.companies.filter((c) => !snapCompIds.has(c.id)).map((c) => `comp:${c.id}`),
+        ...normalizeCertificates(curState.certificates)
+          .filter((c) => !snapCertIds.has(c.id))
+          .map((c) => `cert_item:${c.id}`),
+        ...Object.keys(normalizeTemplateImages(curState.templateImages))
+          .filter((k) => !snapTplImages[k])
+          .map((k) => `tpl:${k}`),
+      ];
+      if (toMark.length > 0) {
+        markTombstones(toMark);
+      }
+
+      setDeletedManagerRecords((prevDeleted) => {
+        const next = prevDeleted.filter((item) => !restoredIds.has(item.id));
+        deletedManagerRecordsRef.current = next;
+        saveDeletedManagerRecords(next);
+        return next;
+      });
+
+      immediateFlushRef.current = true;
+      setStore((prev) => {
+        if (prev.history.length === 0) return prev;
+        const targetIdx = entryId ? prev.history.findIndex((h) => h.id === entryId) : 0;
+        if (targetIdx < 0) return prev;
+        const entry = prev.history[targetIdx];
+        return {
+          current: {
+            ...entry.snapshot,
+            accounts: normalizeAccountsSheet(entry.snapshot.accounts),
+            disbursementApproval: normalizeDisbursementApproval(
+              entry.snapshot.disbursementApproval
+            ),
+            workerTermination: normalizeWorkerTermination(entry.snapshot.workerTermination),
+            fingerprintDeclaration: normalizeFingerprintDeclaration(
+              entry.snapshot.fingerprintDeclaration
+            ),
+            accountsArchive: normalizeAccountsArchive(entry.snapshot.accountsArchive),
+            leaveArchive: normalizeLeaveArchive(entry.snapshot.leaveArchive),
+            custodyArchive: normalizeCustodyArchive(entry.snapshot.custodyArchive),
+            deletedArchive: normalizeDeletedArchive(entry.snapshot.deletedArchive),
+            certificates: normalizeCertificates(entry.snapshot.certificates),
+            templateImages: normalizeTemplateImages(entry.snapshot.templateImages),
+            templateHistory: normalizeTemplateHistory(entry.snapshot.templateHistory),
+          },
+          history: prev.history.slice(targetIdx + 1),
+        };
+      });
+      return restoredLabel;
+    },
+    [markTombstones, unmarkTombstones]
+  );
 
   const deleteHistoryEntry = useCallback((entryId: string) => {
     setStore((prev) => ({
@@ -2561,6 +2920,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       let addedCount = 0;
       const skippedNumbers: string[] = [];
 
+      immediateFlushRef.current = true;
       setStore((prev) => {
         const existingSet = new Set(prev.current.rooms.map((r) => r.number.toUpperCase()));
         const newRooms: RoomItem[] = [];
@@ -2612,6 +2972,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       let addedCount = 0;
       const skippedNumbers: string[] = [];
 
+      immediateFlushRef.current = true;
       setStore((prev) => {
         const existingSet = new Set(prev.current.rooms.map((r) => r.number.toUpperCase()));
         const newRooms: RoomItem[] = [];
@@ -2661,6 +3022,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       patch: Partial<Pick<RoomItem, 'number' | 'type' | 'status' | 'companyId'>>
     ): { ok: boolean; error?: string } => {
       let result: { ok: boolean; error?: string } = { ok: true };
+      immediateFlushRef.current = true;
       setStore((prev) => {
         const target = prev.current.rooms.find((r) => r.id === roomId);
         if (!target) {
@@ -2711,46 +3073,54 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
     []
   );
 
-  const deleteRoom = useCallback((roomId: string) => {
-    setStore((prev) => {
-      const target = prev.current.rooms.find((r) => r.id === roomId);
-      if (!target) return prev;
-      const relatedComp = target.companyId
-        ? prev.current.companies.find((c) => c.id === target.companyId)
-        : undefined;
-      const statusLabel =
-        target.status === 'distributed'
-          ? relatedComp
-            ? `موزعة: ${relatedComp.name}`
-            : 'موزعة'
-          : target.status === 'available'
-            ? 'متاحة'
-            : 'غير متاحة';
-      const deletedItem = makeDeletedTableItem(
-        `حذف الغرفة ${target.number}`,
-        `النوع: ${target.type} · الحالة: ${statusLabel}`,
-        {
-          kind: 'room',
-          rooms: [target],
-          companies: relatedComp ? [relatedComp] : [],
-        },
-        'حذف غرفة'
-      );
-      return {
-        history: pushUndo(prev.history, `حذف الغرفة ${target.number}`, prev.current),
-        current: {
-          ...prev.current,
-          rooms: prev.current.rooms.filter((r) => r.id !== roomId),
-          deletedArchive: appendDeletedArchiveItem(prev.current.deletedArchive, deletedItem),
-        },
-      };
-    });
-  }, []);
+  const deleteRoom = useCallback(
+    (roomId: string) => {
+      const targetExists = storeRef.current.current.rooms.some((r) => r.id === roomId);
+      if (!targetExists) return;
+      markTombstones([`room:${roomId}`]);
+      immediateFlushRef.current = true;
+      setStore((prev) => {
+        const target = prev.current.rooms.find((r) => r.id === roomId);
+        if (!target) return prev;
+        const relatedComp = target.companyId
+          ? prev.current.companies.find((c) => c.id === target.companyId)
+          : undefined;
+        const statusLabel =
+          target.status === 'distributed'
+            ? relatedComp
+              ? `موزعة: ${relatedComp.name}`
+              : 'موزعة'
+            : target.status === 'available'
+              ? 'متاحة'
+              : 'غير متاحة';
+        const deletedItem = makeDeletedTableItem(
+          `حذف الغرفة ${target.number}`,
+          `النوع: ${target.type} · الحالة: ${statusLabel}`,
+          {
+            kind: 'room',
+            rooms: [target],
+            companies: relatedComp ? [relatedComp] : [],
+          },
+          'حذف غرفة'
+        );
+        return {
+          history: pushUndo(prev.history, `حذف الغرفة ${target.number}`, prev.current),
+          current: {
+            ...prev.current,
+            rooms: prev.current.rooms.filter((r) => r.id !== roomId),
+            deletedArchive: appendDeletedArchiveItem(prev.current.deletedArchive, deletedItem),
+          },
+        };
+      });
+    },
+    [markTombstones]
+  );
 
   const moveRooms = useCallback(
     (roomIds: string[], targetStatus: RoomStatus, companyId?: string) => {
       const idSet = new Set(roomIds);
       const now = Date.now();
+      immediateFlushRef.current = true;
       setStore((prev) => {
         if (idSet.size === 0) return prev;
         const destLabel =
@@ -2785,6 +3155,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
     const idSet = new Set(roomIds);
     let nextHasKey = true;
     const now = Date.now();
+    immediateFlushRef.current = true;
     setStore((prev) => {
       const targetRooms = prev.current.rooms.filter((r) => idSet.has(r.id));
       if (targetRooms.length === 0) return prev;
@@ -2810,6 +3181,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
   const setRoomsUnavailable = useCallback((roomIds: string[], unavailable: boolean) => {
     const idSet = new Set(roomIds);
     const now = Date.now();
+    immediateFlushRef.current = true;
     setStore((prev) => {
       if (idSet.size === 0) return prev;
       return {
@@ -2843,6 +3215,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
     const cleanName = name.trim();
     if (!cleanName) return null;
     let created: Company | null = null;
+    immediateFlushRef.current = true;
     setStore((prev) => {
       const existing = prev.current.companies.find(
         (c) => c.name.trim().toLowerCase() === cleanName.toLowerCase()
@@ -2871,6 +3244,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
   const renameCompany = useCallback((companyId: string, newName: string) => {
     const clean = newName.trim();
     if (!clean) return;
+    immediateFlushRef.current = true;
     setStore((prev) => ({
       history: pushUndo(prev.history, `تعديل اسم شركة إلى "${clean}"`, prev.current),
       current: {
@@ -2882,169 +3256,201 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
     }));
   }, []);
 
-  const deleteCompany = useCallback((companyId: string) => {
-    const now = Date.now();
-    setStore((prev) => {
-      const target = prev.current.companies.find((c) => c.id === companyId);
-      if (!target) return prev;
-      const compRooms = prev.current.rooms.filter(
-        (r) => r.status === 'distributed' && r.companyId === companyId
-      );
-      const deletedItem = makeDeletedTableItem(
-        `حذف شركة "${target.name}"`,
-        `عدد الغرف المرتبطة: ${compRooms.length}`,
-        {
-          kind: 'company',
-          companies: [target],
-          rooms: compRooms,
-        },
-        'حذف شركة'
-      );
-      return {
-        history: pushUndo(
-          prev.history,
-          `حذف "${target.name}" وإرجاع غرفها للمتاح`,
-          prev.current
-        ),
-        current: {
-          ...prev.current,
-          companies: prev.current.companies.filter((c) => c.id !== companyId),
-          rooms: prev.current.rooms.map((r) =>
-            r.status === 'distributed' && r.companyId === companyId
-              ? { ...r, status: 'available', companyId: undefined, updatedAt: now }
-              : r
-          ),
-          deletedArchive: appendDeletedArchiveItem(prev.current.deletedArchive, deletedItem),
-        },
-      };
-    });
-  }, []);
-
-  const deleteCompanyPermanently = useCallback((companyId: string) => {
-    setStore((prev) => {
-      const target = prev.current.companies.find((c) => c.id === companyId);
-      if (!target) return prev;
-      const compRooms = prev.current.rooms.filter(
-        (r) => r.status === 'distributed' && r.companyId === companyId
-      );
-      const deletedItem = makeDeletedTableItem(
-        `حذف نهائي لشركة "${target.name}"`,
-        `عدد الغرف المحذوفة معها: ${compRooms.length}`,
-        {
-          kind: 'company',
-          companies: [target],
-          rooms: compRooms,
-        },
-        'حذف نهائي لشركة'
-      );
-      return {
-        history: pushUndo(
-          prev.history,
-          `حذف نهائي لشركة "${target.name}"`,
-          prev.current
-        ),
-        current: {
-          ...prev.current,
-          companies: prev.current.companies.filter((c) => c.id !== companyId),
-          rooms: prev.current.rooms.filter(
-            (r) => !(r.status === 'distributed' && r.companyId === companyId)
-          ),
-          deletedArchive: appendDeletedArchiveItem(prev.current.deletedArchive, deletedItem),
-        },
-      };
-    });
-  }, []);
-
-  const clearTable = useCallback((target: 'available' | 'departed' | string) => {
-    setStore((prev) => {
-      if (target === 'available') {
-        const affected = prev.current.rooms.filter((r) => r.status === 'available');
-        const nextDeleted =
-          affected.length > 0
-            ? appendDeletedArchiveItem(
-                prev.current.deletedArchive,
-                makeDeletedTableItem(
-                  'إفراغ جدول الغرف المتاحة',
-                  `عدد الغرف: ${affected.length}`,
-                  { kind: 'rooms_batch', rooms: affected },
-                  'إفراغ جدول المتاح'
-                )
-              )
-            : prev.current.deletedArchive;
-        return {
-          history: pushUndo(prev.history, 'إفراغ جدول الغرف المتاحة', prev.current),
-          current: {
-            ...prev.current,
-            rooms: prev.current.rooms.filter((r) => r.status !== 'available'),
-            deletedArchive: nextDeleted,
-          },
-        };
-      }
-      if (target === 'departed') {
-        const now = Date.now();
-        const affected = prev.current.rooms.filter((r) => r.status === 'departed' || r.hasKey);
-        const nextDeleted =
-          affected.length > 0
-            ? appendDeletedArchiveItem(
-                prev.current.deletedArchive,
-                makeDeletedTableItem(
-                  'إفراغ جدول الغرف غير المتاحة',
-                  `عدد الغرف: ${affected.length}`,
-                  { kind: 'rooms_batch', rooms: affected },
-                  'إفراغ جدول غير المتاح'
-                )
-              )
-            : prev.current.deletedArchive;
-        return {
-          history: pushUndo(prev.history, 'إفراغ جدول الغرف غير المتاحة', prev.current),
-          current: {
-            ...prev.current,
-            rooms: prev.current.rooms
-              .filter((r) => r.status !== 'departed')
-              .map((r) => (r.hasKey ? { ...r, hasKey: false, updatedAt: now } : r)),
-            deletedArchive: nextDeleted,
-          },
-        };
-      }
-      const compObj = prev.current.companies.find((c) => c.id === target);
-      const compName = compObj?.name || 'الشركة';
-      const affected = prev.current.rooms.filter(
-        (r) => r.status === 'distributed' && r.companyId === target
-      );
-      const nextDeleted =
-        affected.length > 0
-          ? appendDeletedArchiveItem(
-              prev.current.deletedArchive,
-              makeDeletedTableItem(
-                `إفراغ جدول "${compName}"`,
-                `عدد الغرف: ${affected.length}`,
-                {
-                  kind: 'rooms_batch',
-                  rooms: affected,
-                  companies: compObj ? [compObj] : [],
-                },
-                'إفراغ جدول شركة'
-              )
-            )
-          : prev.current.deletedArchive;
+  const deleteCompany = useCallback(
+    (companyId: string) => {
       const now = Date.now();
-      return {
-        history: pushUndo(prev.history, `إفراغ جدول "${compName}"`, prev.current),
-        current: {
-          ...prev.current,
-          rooms: prev.current.rooms.map((r) =>
-            r.status === 'distributed' && r.companyId === target
-              ? { ...r, status: 'available', companyId: undefined, updatedAt: now }
-              : r
+      if (!storeRef.current.current.companies.some((c) => c.id === companyId)) return;
+      markTombstones([`comp:${companyId}`]);
+      immediateFlushRef.current = true;
+      setStore((prev) => {
+        const target = prev.current.companies.find((c) => c.id === companyId);
+        if (!target) return prev;
+        const compRooms = prev.current.rooms.filter(
+          (r) => r.status === 'distributed' && r.companyId === companyId
+        );
+        const deletedItem = makeDeletedTableItem(
+          `حذف شركة "${target.name}"`,
+          `عدد الغرف المرتبطة: ${compRooms.length}`,
+          {
+            kind: 'company',
+            companies: [target],
+            rooms: compRooms,
+          },
+          'حذف شركة'
+        );
+        return {
+          history: pushUndo(
+            prev.history,
+            `حذف "${target.name}" وإرجاع غرفها للمتاح`,
+            prev.current
           ),
-          deletedArchive: nextDeleted,
-        },
-      };
-    });
-  }, []);
+          current: {
+            ...prev.current,
+            companies: prev.current.companies.filter((c) => c.id !== companyId),
+            rooms: prev.current.rooms.map((r) =>
+              r.status === 'distributed' && r.companyId === companyId
+                ? { ...r, status: 'available', companyId: undefined, updatedAt: now }
+                : r
+            ),
+            deletedArchive: appendDeletedArchiveItem(prev.current.deletedArchive, deletedItem),
+          },
+        };
+      });
+    },
+    [markTombstones]
+  );
+
+  const deleteCompanyPermanently = useCallback(
+    (companyId: string) => {
+      const cur = storeRef.current.current;
+      if (!cur.companies.some((c) => c.id === companyId)) return;
+      const roomTombstones = cur.rooms
+        .filter((r) => r.status === 'distributed' && r.companyId === companyId)
+        .map((r) => `room:${r.id}`);
+      markTombstones([`comp:${companyId}`, ...roomTombstones]);
+      immediateFlushRef.current = true;
+      setStore((prev) => {
+        const target = prev.current.companies.find((c) => c.id === companyId);
+        if (!target) return prev;
+        const compRooms = prev.current.rooms.filter(
+          (r) => r.status === 'distributed' && r.companyId === companyId
+        );
+        const deletedItem = makeDeletedTableItem(
+          `حذف نهائي لشركة "${target.name}"`,
+          `عدد الغرف المحذوفة معها: ${compRooms.length}`,
+          {
+            kind: 'company',
+            companies: [target],
+            rooms: compRooms,
+          },
+          'حذف نهائي لشركة'
+        );
+        return {
+          history: pushUndo(
+            prev.history,
+            `حذف نهائي لشركة "${target.name}"`,
+            prev.current
+          ),
+          current: {
+            ...prev.current,
+            companies: prev.current.companies.filter((c) => c.id !== companyId),
+            rooms: prev.current.rooms.filter(
+              (r) => !(r.status === 'distributed' && r.companyId === companyId)
+            ),
+            deletedArchive: appendDeletedArchiveItem(prev.current.deletedArchive, deletedItem),
+          },
+        };
+      });
+    },
+    [markTombstones]
+  );
+
+  const clearTable = useCallback(
+    (target: 'available' | 'departed' | string) => {
+      const curRooms = storeRef.current.current.rooms;
+      if (target === 'available') {
+        markTombstones(
+          curRooms.filter((r) => r.status === 'available').map((r) => `room:${r.id}`)
+        );
+      } else if (target === 'departed') {
+        markTombstones(
+          curRooms.filter((r) => r.status === 'departed').map((r) => `room:${r.id}`)
+        );
+      }
+      immediateFlushRef.current = true;
+      setStore((prev) => {
+        if (target === 'available') {
+          const affected = prev.current.rooms.filter((r) => r.status === 'available');
+          const nextDeleted =
+            affected.length > 0
+              ? appendDeletedArchiveItem(
+                  prev.current.deletedArchive,
+                  makeDeletedTableItem(
+                    'إفراغ جدول الغرف المتاحة',
+                    `عدد الغرف: ${affected.length}`,
+                    { kind: 'rooms_batch', rooms: affected },
+                    'إفراغ جدول المتاح'
+                  )
+                )
+              : prev.current.deletedArchive;
+          return {
+            history: pushUndo(prev.history, 'إفراغ جدول الغرف المتاحة', prev.current),
+            current: {
+              ...prev.current,
+              rooms: prev.current.rooms.filter((r) => r.status !== 'available'),
+              deletedArchive: nextDeleted,
+            },
+          };
+        }
+        if (target === 'departed') {
+          const now = Date.now();
+          const affected = prev.current.rooms.filter((r) => r.status === 'departed' || r.hasKey);
+          const nextDeleted =
+            affected.length > 0
+              ? appendDeletedArchiveItem(
+                  prev.current.deletedArchive,
+                  makeDeletedTableItem(
+                    'إفراغ جدول الغرف غير المتاحة',
+                    `عدد الغرف: ${affected.length}`,
+                    { kind: 'rooms_batch', rooms: affected },
+                    'إفراغ جدول غير المتاح'
+                  )
+                )
+              : prev.current.deletedArchive;
+          return {
+            history: pushUndo(prev.history, 'إفراغ جدول الغرف غير المتاحة', prev.current),
+            current: {
+              ...prev.current,
+              rooms: prev.current.rooms
+                .filter((r) => r.status !== 'departed')
+                .map((r) => (r.hasKey ? { ...r, hasKey: false, updatedAt: now } : r)),
+              deletedArchive: nextDeleted,
+            },
+          };
+        }
+        const compObj = prev.current.companies.find((c) => c.id === target);
+        const compName = compObj?.name || 'الشركة';
+        const affected = prev.current.rooms.filter(
+          (r) => r.status === 'distributed' && r.companyId === target
+        );
+        const nextDeleted =
+          affected.length > 0
+            ? appendDeletedArchiveItem(
+                prev.current.deletedArchive,
+                makeDeletedTableItem(
+                  `إفراغ جدول "${compName}"`,
+                  `عدد الغرف: ${affected.length}`,
+                  {
+                    kind: 'rooms_batch',
+                    rooms: affected,
+                    companies: compObj ? [compObj] : [],
+                  },
+                  'إفراغ جدول شركة'
+                )
+              )
+            : prev.current.deletedArchive;
+        const now = Date.now();
+        return {
+          history: pushUndo(prev.history, `إفراغ جدول "${compName}"`, prev.current),
+          current: {
+            ...prev.current,
+            rooms: prev.current.rooms.map((r) =>
+              r.status === 'distributed' && r.companyId === target
+                ? { ...r, status: 'available', companyId: undefined, updatedAt: now }
+                : r
+            ),
+            deletedArchive: nextDeleted,
+          },
+        };
+      });
+    },
+    [markTombstones]
+  );
 
   const resetDistributions = useCallback(() => {
     const now = Date.now();
+    markTombstones(storeRef.current.current.companies.map((c) => `comp:${c.id}`));
+    immediateFlushRef.current = true;
     setStore((prev) => {
       const distRooms = prev.current.rooms.filter((r) => r.status === 'distributed');
       const hasAny = prev.current.companies.length > 0 || distRooms.length > 0;
@@ -3077,9 +3483,15 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
         },
       };
     });
-  }, []);
+  }, [markTombstones]);
 
   const resetAvailable = useCallback(() => {
+    markTombstones(
+      storeRef.current.current.rooms
+        .filter((r) => r.status === 'available')
+        .map((r) => `room:${r.id}`)
+    );
+    immediateFlushRef.current = true;
     setStore((prev) => {
       const affected = prev.current.rooms.filter((r) => r.status === 'available');
       const nextDeleted =
@@ -3103,10 +3515,16 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
         },
       };
     });
-  }, []);
+  }, [markTombstones]);
 
   const resetDeparted = useCallback(() => {
     const now = Date.now();
+    markTombstones(
+      storeRef.current.current.rooms
+        .filter((r) => r.status === 'departed')
+        .map((r) => `room:${r.id}`)
+    );
+    immediateFlushRef.current = true;
     setStore((prev) => {
       const affected = prev.current.rooms.filter((r) => r.status === 'departed' || r.hasKey);
       const nextDeleted =
@@ -3132,9 +3550,15 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
         },
       };
     });
-  }, []);
+  }, [markTombstones]);
 
   const resetAll = useCallback(() => {
+    const cur = storeRef.current.current;
+    markTombstones([
+      ...cur.rooms.map((r) => `room:${r.id}`),
+      ...cur.companies.map((c) => `comp:${c.id}`),
+    ]);
+    immediateFlushRef.current = true;
     setStore((prev) => {
       const hasAny = prev.current.rooms.length > 0 || prev.current.companies.length > 0;
       const nextDeleted = hasAny
@@ -3162,7 +3586,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
         },
       };
     });
-  }, []);
+  }, [markTombstones]);
 
   const setAccountsRiyalCount = useCallback((denom: AccountsRiyalDenom, count: number) => {
     const safeCount = Number.isFinite(count) && count >= 0 ? Math.floor(count) : 0;
@@ -4008,6 +4432,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       if (!newRecord) return null;
       const recordToSave = newRecord;
       clearDeletedArchiveId(recordToSave.id);
+      unmarkTombstones([`mgr:${recordToSave.id}`]);
 
       const nextArchive = [
         recordToSave,
@@ -4023,15 +4448,12 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       };
       storeRef.current = nextStore;
       persistStoreToStorage(nextCurrent, nextStore.history);
+      immediateFlushRef.current = true;
       setStore(nextStore);
-      if (isAuthenticated && !isGuest) {
-        markDirtySync(true);
-        void pushWorkspaceToServer(nextCurrent, nextStore.history);
-      }
 
       return recordToSave;
     },
-    [isAuthenticated, isGuest, pushWorkspaceToServer]
+    [unmarkTombstones]
   );
 
   const loadManagerRecord = useCallback((recordId: string): ManagerSavedRecord | null => {
@@ -4144,6 +4566,8 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       if (!target) return;
 
       recordDeletedArchiveId(recordId);
+      markTombstones([`mgr:${recordId}`]);
+      unmarkTombstones([`dmgr:${recordId}`]);
       const deletedEntry: ManagerSavedRecord = {
         ...target,
         deletedAt: Date.now(),
@@ -4153,6 +4577,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
           deletedEntry,
           ...prevDeleted.filter((item) => item.id !== recordId),
         ].slice(0, 200);
+        deletedManagerRecordsRef.current = nextDeleted;
         saveDeletedManagerRecords(nextDeleted);
         return nextDeleted;
       });
@@ -4176,26 +4601,26 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       };
       storeRef.current = nextStore;
       persistStoreToStorage(nextCurrent, nextHistory);
+      immediateFlushRef.current = true;
       setStore(nextStore);
-      if (isAuthenticated && !isGuest) {
-        markDirtySync(true);
-        void pushWorkspaceToServer(nextCurrent, nextHistory);
-      }
     },
-    [isAuthenticated, isGuest, pushWorkspaceToServer]
+    [markTombstones, unmarkTombstones]
   );
 
   const restoreDeletedManagerRecord = useCallback(
     (recordId: string): ManagerSavedRecord | null => {
-      const target = deletedManagerRecords.find((item) => item.id === recordId);
+      const target = deletedManagerRecordsRef.current.find((item) => item.id === recordId);
       if (!target) return null;
 
       clearDeletedArchiveId(recordId);
+      unmarkTombstones([`mgr:${recordId}`]);
+      markTombstones([`dmgr:${recordId}`]);
       const { deletedAt: _ignoredDeletedAt, ...restoredBase } = target;
       const restoredRecord: ManagerSavedRecord = restoredBase;
 
       setDeletedManagerRecords((prevDeleted) => {
         const nextDeleted = prevDeleted.filter((item) => item.id !== recordId);
+        deletedManagerRecordsRef.current = nextDeleted;
         saveDeletedManagerRecords(nextDeleted);
         return nextDeleted;
       });
@@ -4218,28 +4643,34 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       };
       storeRef.current = nextStore;
       persistStoreToStorage(nextCurrent, nextStore.history);
+      immediateFlushRef.current = true;
       setStore(nextStore);
-      if (isAuthenticated && !isGuest) {
-        markDirtySync(true);
-        void pushWorkspaceToServer(nextCurrent, nextStore.history);
-      }
       return restoredRecord;
     },
-    [deletedManagerRecords, isAuthenticated, isGuest, pushWorkspaceToServer]
+    [markTombstones, unmarkTombstones]
   );
 
-  const purgeDeletedManagerRecord = useCallback((recordId: string) => {
-    setDeletedManagerRecords((prevDeleted) => {
-      const nextDeleted = prevDeleted.filter((item) => item.id !== recordId);
-      saveDeletedManagerRecords(nextDeleted);
-      return nextDeleted;
-    });
-  }, []);
+  const purgeDeletedManagerRecord = useCallback(
+    (recordId: string) => {
+      markTombstones([`dmgr:${recordId}`]);
+      immediateFlushRef.current = true;
+      setDeletedManagerRecords((prevDeleted) => {
+        const nextDeleted = prevDeleted.filter((item) => item.id !== recordId);
+        deletedManagerRecordsRef.current = nextDeleted;
+        saveDeletedManagerRecords(nextDeleted);
+        return nextDeleted;
+      });
+    },
+    [markTombstones]
+  );
 
   const clearDeletedManagerRecords = useCallback(() => {
+    markTombstones(deletedManagerRecordsRef.current.map((item) => `dmgr:${item.id}`));
+    immediateFlushRef.current = true;
+    deletedManagerRecordsRef.current = [];
     setDeletedManagerRecords([]);
     saveDeletedManagerRecords([]);
-  }, []);
+  }, [markTombstones]);
 
   const saveAccountsRecord = useCallback(
     (savedBy?: string): AccountsSavedRecord | null => {
@@ -4258,28 +4689,28 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
         accounts: cloned,
       };
       clearDeletedIdByKey(ACCOUNTS_ARCHIVE_DELETED_KEY, newRecord.id);
+      unmarkTombstones([`acc:${newRecord.id}`]);
 
-    const nextArchive = [
-      newRecord,
-      ...normalizeAccountsArchive(storeRef.current.current.accountsArchive),
-    ].slice(0, 500);
-    const nextCurrent: AppState = {
-      ...storeRef.current.current,
-      accountsArchive: nextArchive,
-    };
-    const nextStore = {
-      ...storeRef.current,
-      current: nextCurrent,
-    };
-    storeRef.current = nextStore;
-    persistStoreToStorage(nextCurrent, nextStore.history);
-    setStore(nextStore);
-    if (isAuthenticated && !isGuest) {
-      markDirtySync(true);
-      void pushWorkspaceToServer(nextCurrent, nextStore.history);
-    }
-    return newRecord;
-  }, [isAuthenticated, isGuest, pushWorkspaceToServer]);
+      const nextArchive = [
+        newRecord,
+        ...normalizeAccountsArchive(storeRef.current.current.accountsArchive),
+      ].slice(0, 500);
+      const nextCurrent: AppState = {
+        ...storeRef.current.current,
+        accountsArchive: nextArchive,
+      };
+      const nextStore = {
+        ...storeRef.current,
+        current: nextCurrent,
+      };
+      storeRef.current = nextStore;
+      persistStoreToStorage(nextCurrent, nextStore.history);
+      immediateFlushRef.current = true;
+      setStore(nextStore);
+      return newRecord;
+    },
+    [unmarkTombstones]
+  );
 
   const loadAccountsRecord = useCallback((recordId: string): AccountsSavedRecord | null => {
     const existing = normalizeAccountsArchive(storeRef.current.current.accountsArchive).find(
@@ -4315,6 +4746,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       if (!target) return;
 
       recordDeletedIdByKey(ACCOUNTS_ARCHIVE_DELETED_KEY, recordId);
+      markTombstones([`acc:${recordId}`]);
       const nextHistory = pushUndo(
         storeRef.current.history,
         `حذف سجل جرد خزنة: ${target.savedDateStr}`,
@@ -4334,13 +4766,10 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       };
       storeRef.current = nextStore;
       persistStoreToStorage(nextCurrent, nextHistory);
+      immediateFlushRef.current = true;
       setStore(nextStore);
-      if (isAuthenticated && !isGuest) {
-        markDirtySync(true);
-        void pushWorkspaceToServer(nextCurrent, nextHistory);
-      }
     },
-    [isAuthenticated, isGuest, pushWorkspaceToServer]
+    [markTombstones]
   );
 
   const saveLeaveRecord = useCallback((): LeaveSavedRecord | null => {
@@ -4354,6 +4783,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       leaveRequest: cloned,
     };
     clearDeletedIdByKey(LEAVE_ARCHIVE_DELETED_KEY, newRecord.id);
+    unmarkTombstones([`leave:${newRecord.id}`]);
 
     const nextArchive = [
       newRecord,
@@ -4369,13 +4799,10 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
     };
     storeRef.current = nextStore;
     persistStoreToStorage(nextCurrent, nextStore.history);
+    immediateFlushRef.current = true;
     setStore(nextStore);
-    if (isAuthenticated && !isGuest) {
-      markDirtySync(true);
-      void pushWorkspaceToServer(nextCurrent, nextStore.history);
-    }
     return newRecord;
-  }, [isAuthenticated, isGuest, pushWorkspaceToServer]);
+  }, [unmarkTombstones]);
 
   const loadLeaveRecord = useCallback((recordId: string): LeaveSavedRecord | null => {
     const existing = normalizeLeaveArchive(storeRef.current.current.leaveArchive).find(
@@ -4406,6 +4833,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       if (!target) return;
 
       recordDeletedIdByKey(LEAVE_ARCHIVE_DELETED_KEY, recordId);
+      markTombstones([`leave:${recordId}`]);
       const nextHistory = pushUndo(
         storeRef.current.history,
         `حذف طلب إجازة: ${target.applicantName}`,
@@ -4425,13 +4853,10 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       };
       storeRef.current = nextStore;
       persistStoreToStorage(nextCurrent, nextHistory);
+      immediateFlushRef.current = true;
       setStore(nextStore);
-      if (isAuthenticated && !isGuest) {
-        markDirtySync(true);
-        void pushWorkspaceToServer(nextCurrent, nextHistory);
-      }
     },
-    [isAuthenticated, isGuest, pushWorkspaceToServer]
+    [markTombstones]
   );
 
   const saveCustodyRecord = useCallback((): CustodySavedRecord | null => {
@@ -4449,6 +4874,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       custodyReceipt: cloned,
     };
     clearDeletedIdByKey(CUSTODY_ARCHIVE_DELETED_KEY, newRecord.id);
+    unmarkTombstones([`cust:${newRecord.id}`]);
 
     const nextArchive = [
       newRecord,
@@ -4464,13 +4890,10 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
     };
     storeRef.current = nextStore;
     persistStoreToStorage(nextCurrent, nextStore.history);
+    immediateFlushRef.current = true;
     setStore(nextStore);
-    if (isAuthenticated && !isGuest) {
-      markDirtySync(true);
-      void pushWorkspaceToServer(nextCurrent, nextStore.history);
-    }
     return newRecord;
-  }, [isAuthenticated, isGuest, pushWorkspaceToServer]);
+  }, [unmarkTombstones]);
 
   const loadCustodyRecord = useCallback((recordId: string): CustodySavedRecord | null => {
     const existing = normalizeCustodyArchive(storeRef.current.current.custodyArchive).find(
@@ -4505,6 +4928,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       if (!target) return;
 
       recordDeletedIdByKey(CUSTODY_ARCHIVE_DELETED_KEY, recordId);
+      markTombstones([`cust:${recordId}`]);
       const nextHistory = pushUndo(
         storeRef.current.history,
         `حذف نموذج استلام عهدة: ${target.receiverName}`,
@@ -4524,13 +4948,10 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       };
       storeRef.current = nextStore;
       persistStoreToStorage(nextCurrent, nextHistory);
+      immediateFlushRef.current = true;
       setStore(nextStore);
-      if (isAuthenticated && !isGuest) {
-        markDirtySync(true);
-        void pushWorkspaceToServer(nextCurrent, nextHistory);
-      }
     },
-    [isAuthenticated, isGuest, pushWorkspaceToServer]
+    [markTombstones]
   );
 
   const setOperatorName = useCallback((name: string) => {
@@ -4553,6 +4974,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       if (!target) return null;
 
       recordDeletedIdByKey(DELETED_ARCHIVE_PURGED_KEY, itemId);
+      markTombstones([`del:${itemId}`]);
       const nextCurrent: AppState = {
         ...storeRef.current.current,
         deletedArchive: currentDeleted.filter((item) => item.id !== itemId),
@@ -4561,6 +4983,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       if (target.folder === 'accounts' && target.accountsRecord) {
         const rec = target.accountsRecord;
         clearDeletedIdByKey(ACCOUNTS_ARCHIVE_DELETED_KEY, rec.id);
+        unmarkTombstones([`acc:${rec.id}`]);
         nextCurrent.accountsArchive = [
           rec,
           ...normalizeAccountsArchive(nextCurrent.accountsArchive).filter((r) => r.id !== rec.id),
@@ -4573,8 +4996,11 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       } else if (target.folder === 'manager' && target.managerRecord) {
         const rec = target.managerRecord;
         clearDeletedArchiveId(rec.id);
+        unmarkTombstones([`mgr:${rec.id}`]);
+        markTombstones([`dmgr:${rec.id}`]);
         setDeletedManagerRecords((prevDeleted) => {
           const next = prevDeleted.filter((m) => m.id !== rec.id);
+          deletedManagerRecordsRef.current = next;
           saveDeletedManagerRecords(next);
           return next;
         });
@@ -4612,6 +5038,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       } else if (target.folder === 'leave' && target.leaveRecord) {
         const rec = target.leaveRecord;
         clearDeletedIdByKey(LEAVE_ARCHIVE_DELETED_KEY, rec.id);
+        unmarkTombstones([`leave:${rec.id}`]);
         nextCurrent.leaveArchive = [
           rec,
           ...normalizeLeaveArchive(nextCurrent.leaveArchive).filter((r) => r.id !== rec.id),
@@ -4627,6 +5054,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
           if (ts.custodyRecord) {
             const cRec = ts.custodyRecord;
             clearDeletedIdByKey(CUSTODY_ARCHIVE_DELETED_KEY, cRec.id);
+            unmarkTombstones([`cust:${cRec.id}`]);
             nextCurrent.custodyArchive = [
               cRec,
               ...normalizeCustodyArchive(nextCurrent.custodyArchive).filter(
@@ -4640,6 +5068,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
           }
         }
         if (Array.isArray(ts.companies) && ts.companies.length > 0) {
+          unmarkTombstones(ts.companies.map((c) => `comp:${c.id}`));
           const existingCompIds = new Set(nextCurrent.companies.map((c) => c.id));
           const toAdd = ts.companies.filter((c) => !existingCompIds.has(c.id));
           nextCurrent.companies = [...nextCurrent.companies, ...toAdd];
@@ -4649,6 +5078,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
           const byId = new Map(nextCurrent.rooms.map((r) => [r.id, r]));
           const byNum = new Map(nextCurrent.rooms.map((r) => [r.number.toUpperCase(), r]));
           const restoredCompanyIds = new Set(nextCurrent.companies.map((c) => c.id));
+          const restoredRoomTombIds: string[] = [];
           for (const snapRoom of ts.rooms) {
             const safeCompanyId =
               snapRoom.status === 'distributed' &&
@@ -4668,6 +5098,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
                 hasKey: Boolean(snapRoom.hasKey),
                 updatedAt: now,
               };
+              restoredRoomTombIds.push(`room:${existing.id}`);
               byId.set(existing.id, updated);
               byNum.set(existing.number.toUpperCase(), updated);
             } else {
@@ -4677,10 +5108,12 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
                 companyId: safeCompanyId,
                 updatedAt: now,
               };
+              restoredRoomTombIds.push(`room:${added.id}`);
               byId.set(added.id, added);
               byNum.set(added.number.toUpperCase(), added);
             }
           }
+          unmarkTombstones(restoredRoomTombIds);
           nextCurrent.rooms = Array.from(byId.values());
         }
       }
@@ -4691,19 +5124,17 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       };
       storeRef.current = nextStore;
       persistStoreToStorage(nextCurrent, nextStore.history);
+      immediateFlushRef.current = true;
       setStore(nextStore);
-      if (isAuthenticated && !isGuest) {
-        markDirtySync(true);
-        void pushWorkspaceToServer(nextCurrent, nextStore.history);
-      }
       return target;
     },
-    [isAuthenticated, isGuest, pushWorkspaceToServer]
+    [markTombstones, unmarkTombstones]
   );
 
   const purgeDeletedArchiveItem = useCallback(
     (itemId: string) => {
       recordDeletedIdByKey(DELETED_ARCHIVE_PURGED_KEY, itemId);
+      markTombstones([`del:${itemId}`]);
       const currentDeleted = normalizeDeletedArchive(storeRef.current.current.deletedArchive);
       const nextCurrent: AppState = {
         ...storeRef.current.current,
@@ -4715,26 +5146,26 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       };
       storeRef.current = nextStore;
       persistStoreToStorage(nextCurrent, nextStore.history);
+      immediateFlushRef.current = true;
       setStore(nextStore);
-      if (isAuthenticated && !isGuest) {
-        markDirtySync(true);
-        void pushWorkspaceToServer(nextCurrent, nextStore.history);
-      }
     },
-    [isAuthenticated, isGuest, pushWorkspaceToServer]
+    [markTombstones]
   );
 
   const clearDeletedArchive = useCallback(
     (folder?: DeletedArchiveFolder) => {
       const currentDeleted = normalizeDeletedArchive(storeRef.current.current.deletedArchive);
       const remaining: DeletedArchiveItem[] = [];
+      const clearedTombs: string[] = [];
       for (const item of currentDeleted) {
         if (!folder || item.folder === folder) {
           recordDeletedIdByKey(DELETED_ARCHIVE_PURGED_KEY, item.id);
+          clearedTombs.push(`del:${item.id}`);
         } else {
           remaining.push(item);
         }
       }
+      markTombstones(clearedTombs);
       const nextCurrent: AppState = {
         ...storeRef.current.current,
         deletedArchive: remaining,
@@ -4745,13 +5176,10 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       };
       storeRef.current = nextStore;
       persistStoreToStorage(nextCurrent, nextStore.history);
+      immediateFlushRef.current = true;
       setStore(nextStore);
-      if (isAuthenticated && !isGuest) {
-        markDirtySync(true);
-        void pushWorkspaceToServer(nextCurrent, nextStore.history);
-      }
     },
-    [isAuthenticated, isGuest, pushWorkspaceToServer]
+    [markTombstones]
   );
 
   const setTemplateImage = useCallback(
@@ -4768,8 +5196,10 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       const nextImages = { ...currentImages };
       if (safeNewUrl) {
         nextImages[cleanKey] = safeNewUrl;
+        unmarkTombstones([`tpl:${cleanKey}`]);
       } else {
         delete nextImages[cleanKey];
+        markTombstones([`tpl:${cleanKey}`]);
       }
 
       const now = Date.now();
@@ -4805,13 +5235,10 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       };
       storeRef.current = nextStore;
       persistStoreToStorage(nextCurrent, nextStore.history);
+      immediateFlushRef.current = true;
       setStore(nextStore);
-      if (isAuthenticated && !isGuest) {
-        markDirtySync(true);
-        void pushWorkspaceToServer(nextCurrent, nextStore.history);
-      }
     },
-    [isAuthenticated, isGuest, pushWorkspaceToServer]
+    [markTombstones, unmarkTombstones]
   );
 
   const applyTemplateHistoryEntry = useCallback(
@@ -4828,8 +5255,10 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       const nextImages = { ...currentImages };
       if (targetImage) {
         nextImages[entry.templateKey] = targetImage;
+        unmarkTombstones([`tpl:${entry.templateKey}`]);
       } else {
         delete nextImages[entry.templateKey];
+        markTombstones([`tpl:${entry.templateKey}`]);
       }
 
       const now = Date.now();
@@ -4856,39 +5285,30 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       };
       storeRef.current = nextStore;
       persistStoreToStorage(nextCurrent, nextStore.history);
+      immediateFlushRef.current = true;
       setStore(nextStore);
-      if (isAuthenticated && !isGuest) {
-        markDirtySync(true);
-        void pushWorkspaceToServer(nextCurrent, nextStore.history);
-      }
       return entry;
     },
-    [isAuthenticated, isGuest, pushWorkspaceToServer]
+    [markTombstones, unmarkTombstones]
   );
 
-  const deleteTemplateHistoryEntry = useCallback(
-    (entryId: string) => {
-      const nextHistoryLog = normalizeTemplateHistory(
-        storeRef.current.current.templateHistory
-      ).filter((h) => h.id !== entryId);
-      const nextCurrent: AppState = {
-        ...storeRef.current.current,
-        templateHistory: nextHistoryLog,
-      };
-      const nextStore = {
-        ...storeRef.current,
-        current: nextCurrent,
-      };
-      storeRef.current = nextStore;
-      persistStoreToStorage(nextCurrent, nextStore.history);
-      setStore(nextStore);
-      if (isAuthenticated && !isGuest) {
-        markDirtySync(true);
-        void pushWorkspaceToServer(nextCurrent, nextStore.history);
-      }
-    },
-    [isAuthenticated, isGuest, pushWorkspaceToServer]
-  );
+  const deleteTemplateHistoryEntry = useCallback((entryId: string) => {
+    const nextHistoryLog = normalizeTemplateHistory(
+      storeRef.current.current.templateHistory
+    ).filter((h) => h.id !== entryId);
+    const nextCurrent: AppState = {
+      ...storeRef.current.current,
+      templateHistory: nextHistoryLog,
+    };
+    const nextStore = {
+      ...storeRef.current,
+      current: nextCurrent,
+    };
+    storeRef.current = nextStore;
+    persistStoreToStorage(nextCurrent, nextStore.history);
+    immediateFlushRef.current = true;
+    setStore(nextStore);
+  }, []);
 
   const clearTemplateHistory = useCallback(
     (scope: 'all' | 'general' | 'manager' = 'all') => {
@@ -4909,13 +5329,10 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       };
       storeRef.current = nextStore;
       persistStoreToStorage(nextCurrent, nextStore.history);
+      immediateFlushRef.current = true;
       setStore(nextStore);
-      if (isAuthenticated && !isGuest) {
-        markDirtySync(true);
-        void pushWorkspaceToServer(nextCurrent, nextStore.history);
-      }
     },
-    [isAuthenticated, isGuest, pushWorkspaceToServer]
+    []
   );
 
   const addCertificatePermit = useCallback(
@@ -4927,6 +5344,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
         id: generateId('cert'),
         title: cleanTitle,
       };
+      unmarkTombstones([`cert_item:${item.id}`]);
       const nextCurrent: AppState = {
         ...storeRef.current.current,
         certificates: [...existingList, item].slice(0, 60),
@@ -4937,42 +5355,34 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       };
       storeRef.current = nextStore;
       persistStoreToStorage(nextCurrent, nextStore.history);
+      immediateFlushRef.current = true;
       setStore(nextStore);
-      if (isAuthenticated && !isGuest) {
-        markDirtySync(true);
-        void pushWorkspaceToServer(nextCurrent, nextStore.history);
-      }
       return item;
     },
-    [isAuthenticated, isGuest, pushWorkspaceToServer]
+    [unmarkTombstones]
   );
 
-  const renameCertificatePermit = useCallback(
-    (id: string, title: string) => {
-      const cleanTitle = title.trim().slice(0, 120);
-      if (!cleanTitle) return;
-      const existingList = normalizeCertificates(storeRef.current.current.certificates);
-      const nextCurrent: AppState = {
-        ...storeRef.current.current,
-        certificates: existingList.map((c) => (c.id === id ? { ...c, title: cleanTitle } : c)),
-      };
-      const nextStore = {
-        ...storeRef.current,
-        current: nextCurrent,
-      };
-      storeRef.current = nextStore;
-      persistStoreToStorage(nextCurrent, nextStore.history);
-      setStore(nextStore);
-      if (isAuthenticated && !isGuest) {
-        markDirtySync(true);
-        void pushWorkspaceToServer(nextCurrent, nextStore.history);
-      }
-    },
-    [isAuthenticated, isGuest, pushWorkspaceToServer]
-  );
+  const renameCertificatePermit = useCallback((id: string, title: string) => {
+    const cleanTitle = title.trim().slice(0, 120);
+    if (!cleanTitle) return;
+    const existingList = normalizeCertificates(storeRef.current.current.certificates);
+    const nextCurrent: AppState = {
+      ...storeRef.current.current,
+      certificates: existingList.map((c) => (c.id === id ? { ...c, title: cleanTitle } : c)),
+    };
+    const nextStore = {
+      ...storeRef.current,
+      current: nextCurrent,
+    };
+    storeRef.current = nextStore;
+    persistStoreToStorage(nextCurrent, nextStore.history);
+    immediateFlushRef.current = true;
+    setStore(nextStore);
+  }, []);
 
   const deleteCertificatePermit = useCallback(
     (id: string) => {
+      markTombstones([`cert_item:${id}`, `tpl:cert:${id}`]);
       const existingList = normalizeCertificates(storeRef.current.current.certificates);
       const nextImages = { ...normalizeTemplateImages(storeRef.current.current.templateImages) };
       delete nextImages[`cert:${id}`];
@@ -4987,57 +5397,77 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       };
       storeRef.current = nextStore;
       persistStoreToStorage(nextCurrent, nextStore.history);
+      immediateFlushRef.current = true;
       setStore(nextStore);
-      if (isAuthenticated && !isGuest) {
-        markDirtySync(true);
-        void pushWorkspaceToServer(nextCurrent, nextStore.history);
-      }
     },
-    [isAuthenticated, isGuest, pushWorkspaceToServer]
+    [markTombstones]
   );
 
-  const importJsonBackup = useCallback((rawJson: string): { ok: boolean; error?: string } => {
-    try {
-      const parsed = JSON.parse(rawJson) as Partial<AppState>;
-      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.rooms)) {
-        return { ok: false, error: 'صيغة ملف النسخة الاحتياطية غير صالحة.' };
-      }
-      setStore((prev) => ({
-        history: pushUndo(prev.history, 'استعادة نسخة احتياطية JSON', prev.current),
-        current: {
-          rooms: parsed.rooms!,
-          companies: Array.isArray(parsed.companies) ? parsed.companies : [],
-          vault: { ...createEmptyVault(), ...(parsed.vault || {}) },
-          accounts: normalizeAccountsSheet(parsed.accounts),
-          leaveRequest: normalizeLeaveRequest(parsed.leaveRequest),
-          purchaseOrder: normalizePurchaseOrder(parsed.purchaseOrder),
-          workCommencement: normalizeWorkCommencement(parsed.workCommencement),
-          workCompletion: normalizeWorkCompletion(parsed.workCompletion),
-          salaryDeduction: normalizeSalaryDeduction(parsed.salaryDeduction),
-          finalSettlement: normalizeFinalSettlement(parsed.finalSettlement),
-          employeeProfile: normalizeEmployeeProfile(parsed.employeeProfile),
-          disbursementApproval: normalizeDisbursementApproval(parsed.disbursementApproval),
-          workerTermination: normalizeWorkerTermination(parsed.workerTermination),
-          fingerprintDeclaration: normalizeFingerprintDeclaration(parsed.fingerprintDeclaration),
-          custodyReceipt: normalizeCustodyReceipt(parsed.custodyReceipt),
-          managerArchive: normalizeManagerArchive(parsed.managerArchive),
-          accountsArchive: normalizeAccountsArchive(parsed.accountsArchive),
-          leaveArchive: normalizeLeaveArchive(parsed.leaveArchive),
-          custodyArchive: normalizeCustodyArchive(parsed.custodyArchive),
-          deletedArchive: normalizeDeletedArchive(parsed.deletedArchive),
-          certificates: normalizeCertificates(parsed.certificates),
-          templateImages: normalizeTemplateImages(parsed.templateImages),
-          templateHistory: normalizeTemplateHistory(parsed.templateHistory),
-          settings: {
-            operatorName: parsed.settings?.operatorName?.trim() || 'ali',
+  const importJsonBackup = useCallback(
+    (rawJson: string): { ok: boolean; error?: string } => {
+      try {
+        const parsed = JSON.parse(rawJson) as Partial<AppState>;
+        if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.rooms)) {
+          return { ok: false, error: 'صيغة ملف النسخة الاحتياطية غير صالحة.' };
+        }
+        const importedRooms = normalizeRoomsList(parsed.rooms);
+        const importedCompanies = normalizeCompaniesList(parsed.companies);
+        const importedMgr = normalizeManagerArchive(parsed.managerArchive);
+        const importedAcc = normalizeAccountsArchive(parsed.accountsArchive);
+        const importedLeave = normalizeLeaveArchive(parsed.leaveArchive);
+        const importedCust = normalizeCustodyArchive(parsed.custodyArchive);
+        const importedCerts = normalizeCertificates(parsed.certificates);
+        const importedTplImages = normalizeTemplateImages(parsed.templateImages);
+
+        unmarkTombstones([
+          ...importedRooms.map((r) => `room:${r.id}`),
+          ...importedCompanies.map((c) => `comp:${c.id}`),
+          ...importedMgr.map((r) => `mgr:${r.id}`),
+          ...importedAcc.map((r) => `acc:${r.id}`),
+          ...importedLeave.map((r) => `leave:${r.id}`),
+          ...importedCust.map((r) => `cust:${r.id}`),
+          ...importedCerts.map((c) => `cert_item:${c.id}`),
+          ...Object.keys(importedTplImages).map((k) => `tpl:${k}`),
+        ]);
+        immediateFlushRef.current = true;
+        setStore((prev) => ({
+          history: pushUndo(prev.history, 'استعادة نسخة احتياطية JSON', prev.current),
+          current: {
+            rooms: importedRooms,
+            companies: importedCompanies,
+            vault: { ...createEmptyVault(), ...(parsed.vault || {}) },
+            accounts: normalizeAccountsSheet(parsed.accounts),
+            leaveRequest: normalizeLeaveRequest(parsed.leaveRequest),
+            purchaseOrder: normalizePurchaseOrder(parsed.purchaseOrder),
+            workCommencement: normalizeWorkCommencement(parsed.workCommencement),
+            workCompletion: normalizeWorkCompletion(parsed.workCompletion),
+            salaryDeduction: normalizeSalaryDeduction(parsed.salaryDeduction),
+            finalSettlement: normalizeFinalSettlement(parsed.finalSettlement),
+            employeeProfile: normalizeEmployeeProfile(parsed.employeeProfile),
+            disbursementApproval: normalizeDisbursementApproval(parsed.disbursementApproval),
+            workerTermination: normalizeWorkerTermination(parsed.workerTermination),
+            fingerprintDeclaration: normalizeFingerprintDeclaration(parsed.fingerprintDeclaration),
+            custodyReceipt: normalizeCustodyReceipt(parsed.custodyReceipt),
+            managerArchive: importedMgr,
+            accountsArchive: importedAcc,
+            leaveArchive: importedLeave,
+            custodyArchive: importedCust,
+            deletedArchive: normalizeDeletedArchive(parsed.deletedArchive),
+            certificates: importedCerts,
+            templateImages: importedTplImages,
+            templateHistory: normalizeTemplateHistory(parsed.templateHistory),
+            settings: {
+              operatorName: parsed.settings?.operatorName?.trim() || 'ali',
+            },
           },
-        },
-      }));
-      return { ok: true };
-    } catch {
-      return { ok: false, error: 'تعذر قراءة ملف JSON. تأكد من سلامة الملف.' };
-    }
-  }, []);
+        }));
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'تعذر قراءة ملف JSON. تأكد من سلامة الملف.' };
+      }
+    },
+    [unmarkTombstones]
+  );
 
   return {
     state: store.current,
