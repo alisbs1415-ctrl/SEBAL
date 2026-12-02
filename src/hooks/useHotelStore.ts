@@ -38,14 +38,17 @@ import type {
   SalaryDeductionData,
   TemplateChangeEntry,
   UndoEntry,
+  VaultCounts,
   WorkCommencementData,
   WorkCompletionData,
   WorkerTerminationData,
 } from '../types/hotel';
 import {
+  ACCOUNTS_DOLLAR_DENOMS,
   ACCOUNTS_RIYAL_DENOMS,
   DEFAULT_CUSTODY_ROW_COUNT,
   DEFAULT_PURCHASE_ROW_COUNT,
+  DENOMINATIONS,
   MANAGER_FOLDER_LABELS,
   buildAccountsRecordMeta,
   buildCustodyRecordMeta,
@@ -84,6 +87,7 @@ import {
   decodeTemplateImagesFromRtdb,
   fromRtdbArray,
   hasCompletedInitialFirebaseMigration,
+  isFirebasePermissionDeniedError,
   loadDirtySections,
   loadLocalTombstones,
   markDirtySections,
@@ -93,9 +97,11 @@ import {
   readFirebaseWorkspaceOnce,
   recordLocalTombstones,
   removeLocalTombstones,
+  saveDirtySections,
   saveLocalTombstones,
   subscribeFirebaseConnected,
   subscribeFirebaseWorkspace,
+  wakeFirebaseRealtimeConnection,
   type WorkspaceSectionKey,
 } from '../utils/firebaseSync';
 import {
@@ -126,6 +132,7 @@ export interface UseHotelStoreOptions {
   isGuest?: boolean;
   sessionToken?: string | null;
   onServerAuthRequired?: () => void;
+  onSyncError?: (code: string, message: string) => void;
 }
 
 function createInitialSeedState(): AppState {
@@ -1626,13 +1633,40 @@ function hasFingerprintDeclarationContent(f: FingerprintDeclarationData): boolea
   );
 }
 
+function normalizeVaultCounts(raw?: unknown): VaultCounts {
+  const empty = createEmptyVault();
+  if (!raw || typeof raw !== 'object') return empty;
+  const source = raw as Record<string, unknown>;
+  for (const denom of DENOMINATIONS) {
+    const val = source[String(denom)];
+    empty[denom] =
+      typeof val === 'number' && Number.isFinite(val) && val >= 0 ? Math.floor(val) : 0;
+  }
+  return empty;
+}
+
 function normalizeRiyalCountsMap(
-  raw?: Partial<Record<AccountsRiyalDenom, number>> | null
+  raw?: unknown
 ): Record<AccountsRiyalDenom, number> {
   const empty = createEmptyAccountsSheet().riyalCounts;
   if (!raw || typeof raw !== 'object') return empty;
+  const source = raw as Record<string, unknown>;
   for (const denom of ACCOUNTS_RIYAL_DENOMS) {
-    const val = raw[denom];
+    const val = source[String(denom)];
+    empty[denom] =
+      typeof val === 'number' && Number.isFinite(val) && val >= 0 ? Math.floor(val) : 0;
+  }
+  return empty;
+}
+
+function normalizeDollarCountsMap(
+  raw?: unknown
+): Record<AccountsDollarDenom, number> {
+  const empty = createEmptyAccountsSheet().dollarCounts;
+  if (!raw || typeof raw !== 'object') return empty;
+  const source = raw as Record<string, unknown>;
+  for (const denom of ACCOUNTS_DOLLAR_DENOMS) {
+    const val = source[String(denom)];
     empty[denom] =
       typeof val === 'number' && Number.isFinite(val) && val >= 0 ? Math.floor(val) : 0;
   }
@@ -1663,10 +1697,14 @@ function normalizeAccountsSheet(raw?: Partial<AccountsSheetData> | null): Accoun
       ? raw.linkedHotel
       : null;
   const hotelRiyalBreakdowns = normalizeHotelRiyalBreakdowns(raw.hotelRiyalBreakdowns);
+  const updatedAt =
+    typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) && raw.updatedAt > 0
+      ? raw.updatedAt
+      : undefined;
   return {
     date: typeof raw.date === 'string' && raw.date.trim() ? raw.date : base.date,
     riyalCounts: normalizeRiyalCountsMap(raw.riyalCounts),
-    dollarCounts: { ...base.dollarCounts, ...(raw.dollarCounts || {}) },
+    dollarCounts: normalizeDollarCountsMap(raw.dollarCounts),
     dollarRate:
       typeof raw.dollarRate === 'number' && Number.isFinite(raw.dollarRate) && raw.dollarRate > 0
         ? raw.dollarRate
@@ -1692,6 +1730,7 @@ function normalizeAccountsSheet(raw?: Partial<AccountsSheetData> | null): Accoun
     signature: typeof raw.signature === 'string' ? raw.signature : '',
     ...(linkedHotel ? { linkedHotel } : {}),
     ...(hotelRiyalBreakdowns ? { hotelRiyalBreakdowns } : {}),
+    ...(updatedAt ? { updatedAt } : {}),
   };
 }
 
@@ -1734,7 +1773,7 @@ function loadStateFromStorage(): AppState {
     return {
       rooms: Array.isArray(parsed.rooms) ? parsed.rooms : [],
       companies: Array.isArray(parsed.companies) ? parsed.companies : [],
-      vault: { ...createEmptyVault(), ...(parsed.vault || {}) },
+      vault: normalizeVaultCounts(parsed.vault),
       accounts: normalizeAccountsSheet(parsed.accounts),
       leaveRequest: normalizeLeaveRequest(parsed.leaveRequest),
       purchaseOrder: normalizePurchaseOrder(parsed.purchaseOrder),
@@ -1920,11 +1959,6 @@ function parseFirebaseWorkspaceSnapshot(raw: Record<string, unknown>): ParsedFir
     raw.settings && typeof raw.settings === 'object' && !Array.isArray(raw.settings)
       ? (raw.settings as { operatorName?: unknown })
       : {};
-  const rawVault =
-    raw.vault && typeof raw.vault === 'object' && !Array.isArray(raw.vault)
-      ? (raw.vault as Partial<Record<DenominationValue, number>>)
-      : {};
-
   const certificates =
     raw.certificates === undefined || raw.certificates === null
       ? certificatesInitialized
@@ -1936,7 +1970,7 @@ function parseFirebaseWorkspaceSnapshot(raw: Record<string, unknown>): ParsedFir
     state: {
       rooms: normalizeRoomsList(raw.rooms),
       companies: normalizeCompaniesList(raw.companies),
-      vault: { ...createEmptyVault(), ...rawVault },
+      vault: normalizeVaultCounts(raw.vault),
       accounts: normalizeAccountsSheet(raw.accounts as Partial<AccountsSheetData> | undefined),
       leaveRequest: normalizeLeaveRequest(raw.leaveRequest as Partial<LeaveRequestData> | undefined),
       purchaseOrder: normalizePurchaseOrder(
@@ -2184,13 +2218,22 @@ function mergeWorkspaceForSync(params: {
     }
   }
 
+  const localAccounts = normalizeAccountsSheet(localState.accounts);
+  const remoteAccounts = rs.accounts;
+  const localAccountsTs = localAccounts.updatedAt || 0;
+  const remoteAccountsTs = remoteAccounts.updatedAt || 0;
+  const useRemoteAccounts =
+    !dirtySections.has('accounts') ||
+    remoteAccountsTs > localAccountsTs ||
+    (remoteAccountsTs === localAccountsTs &&
+      hasAccountsContent(remoteAccounts) &&
+      !hasAccountsContent(localAccounts));
+
   const state: AppState = {
     rooms: mergedRooms,
     companies: mergedCompanies,
-    vault: dirtySections.has('vault') ? localState.vault : rs.vault,
-    accounts: dirtySections.has('accounts')
-      ? normalizeAccountsSheet(localState.accounts)
-      : rs.accounts,
+    vault: dirtySections.has('vault') ? normalizeVaultCounts(localState.vault) : rs.vault,
+    accounts: useRemoteAccounts ? remoteAccounts : localAccounts,
     leaveRequest: dirtySections.has('leaveRequest')
       ? normalizeLeaveRequest(localState.leaveRequest)
       : rs.leaveRequest,
@@ -2256,7 +2299,9 @@ function pushUndo(history: UndoEntry[], label: string, snapshot: AppState): Undo
 }
 
 export function useHotelStore(options: UseHotelStoreOptions = {}) {
-  const { isAuthenticated = false, isGuest = false } = options;
+  const { isAuthenticated = false, isGuest = false, onSyncError } = options;
+  const onSyncErrorRef = useRef(onSyncError);
+  onSyncErrorRef.current = onSyncError;
 
   const hadExistingLocalStorageRef = useRef<boolean>(false);
   const [store, setStore] = useState<{ current: AppState; history: UndoEntry[] }>(() => {
@@ -2282,7 +2327,10 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
 
   const clientIdRef = useRef<string>(generateId('cli'));
   const didMountRef = useRef(false);
-  const isRemoteApplyRef = useRef(false);
+  const lastRemoteAppliedRef = useRef<{
+    state: AppState;
+    deletedMgr: ManagerSavedRecord[];
+  } | null>(null);
   const syncTimerRef = useRef<number | null>(null);
   const immediateFlushRef = useRef(false);
   const prevStoreRef = useRef(store);
@@ -2399,7 +2447,10 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
               ? cur.templateHistory
               : normalizeTemplateHistory(idbState.templateHistory),
         };
-        isRemoteApplyRef.current = true;
+        lastRemoteAppliedRef.current = {
+          state: nextCurrent,
+          deletedMgr: deletedManagerRecordsRef.current,
+        };
         return {
           ...prev,
           current: nextCurrent,
@@ -2466,7 +2517,13 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
           clearDirtySections(cleanKeys);
         }
       } while (pushQueuedRef.current);
-    } catch {
+    } catch (err) {
+      if (isFirebasePermissionDeniedError(err)) {
+        onSyncErrorRef.current?.(
+          'PERMISSION_DENIED',
+          'تعذرت المزامنة مع Firebase: يرجى فتح صلاحيات القراءة والكتابة (Rules) في Firebase Realtime Database.'
+        );
+      }
       // Offline or transient Firebase write failure: dirty sections remain in localStorage for auto-sync
     } finally {
       pushInFlightRef.current = false;
@@ -2480,7 +2537,10 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
         current: nextState,
         history: historyToKeep,
       };
-      isRemoteApplyRef.current = true;
+      lastRemoteAppliedRef.current = {
+        state: nextState,
+        deletedMgr: nextDeletedMgr,
+      };
       storeRef.current = nextStore;
       deletedManagerRecordsRef.current = nextDeletedMgr;
       prevSnapshotsRef.current = computeSectionSnapshots(nextState, nextDeletedMgr);
@@ -2520,11 +2580,16 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       return;
     }
 
-    if (isRemoteApplyRef.current) {
-      isRemoteApplyRef.current = false;
+    if (
+      lastRemoteAppliedRef.current &&
+      lastRemoteAppliedRef.current.state === store.current &&
+      lastRemoteAppliedRef.current.deletedMgr === deletedManagerRecords
+    ) {
+      lastRemoteAppliedRef.current = null;
       immediateFlushRef.current = false;
       return;
     }
+    lastRemoteAppliedRef.current = null;
 
     if (!isAuthenticated || isGuest) {
       immediateFlushRef.current = false;
@@ -2554,7 +2619,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       syncTimerRef.current = window.setTimeout(() => {
         syncTimerRef.current = null;
         void flushDirtyToFirebase();
-      }, 90);
+      }, 50);
     }
   }, [store, deletedManagerRecords, isAuthenticated, isGuest, flushDirtyToFirebase]);
 
@@ -2635,114 +2700,131 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
         applyRemoteSnapshotLocally(mergedState, mergedDeletedMgr);
         markInitialFirebaseMigrationDone();
         await flushDirtyToFirebase();
-      } catch {
+      } catch (err) {
+        if (isFirebasePermissionDeniedError(err)) {
+          onSyncErrorRef.current?.(
+            'PERMISSION_DENIED',
+            'تعذرت المزامنة مع Firebase: يرجى فتح صلاحيات القراءة والكتابة (Rules) في Firebase Realtime Database.'
+          );
+        }
         // Still offline or transient error; retry on next reconnect
       } finally {
         reconcileInFlightRef.current = false;
       }
     };
 
-    const unsubscribeWorkspace = subscribeFirebaseWorkspace((raw) => {
-      if (disposed) return;
+    const unsubscribeWorkspace = subscribeFirebaseWorkspace(
+      (raw) => {
+        if (disposed) return;
 
-      // Empty Firebase database -> initialize with local workspace
-      if (!raw) {
+        // Empty Firebase database -> initialize with local workspace
+        if (!raw) {
+          hasInitialRemoteSyncRef.current = true;
+          if (!isGuest) {
+            markDirtySections(ALL_WORKSPACE_SECTIONS);
+            markInitialFirebaseMigrationDone();
+            void flushDirtyToFirebase();
+          }
+          return;
+        }
+
+        const remote = parseFirebaseWorkspaceSnapshot(raw);
+        const isInitial = !hasInitialRemoteSyncRef.current;
         hasInitialRemoteSyncRef.current = true;
-        if (!isGuest) {
-          markDirtySections(ALL_WORKSPACE_SECTIONS);
-          markInitialFirebaseMigrationDone();
+
+        if (!isInitial && remote.senderId && remote.senderId === clientIdRef.current) {
+          return;
+        }
+
+        const mergedTombstones = saveLocalTombstones(
+          filterTombstonesMap(
+            mergeTombstones(remote.tombstones, loadLocalTombstones()),
+            pendingRemovedTombstonesRef.current
+          )
+        );
+
+        const dirty = isGuest ? new Set<WorkspaceSectionKey>() : loadDirtySections();
+        const needsInitialMigration =
+          isInitial && !isGuest && !hasCompletedInitialFirebaseMigration();
+
+        if (dirty.size === 0 && !needsInitialMigration) {
+          // Clean real-time update from another device
+          const cleanedManagerArchive = remote.state.managerArchive.filter(
+            (item) => !mergedTombstones[`mgr:${item.id}`]
+          );
+          const cleanedAccountsArchive = remote.state.accountsArchive.filter(
+            (item) => !mergedTombstones[`acc:${item.id}`]
+          );
+          const cleanedLeaveArchive = remote.state.leaveArchive.filter(
+            (item) => !mergedTombstones[`leave:${item.id}`]
+          );
+          const cleanedCustodyArchive = (remote.state.custodyArchive || []).filter(
+            (item) => !mergedTombstones[`cust:${item.id}`]
+          );
+          const cleanedDeletedArchive = (remote.state.deletedArchive || []).filter(
+            (item) => !mergedTombstones[`del:${item.id}`]
+          );
+          const cleanedDeletedMgr = remote.deletedManagerRecords.filter(
+            (item) => !mergedTombstones[`dmgr:${item.id}`]
+          );
+
+          const nextState: AppState = {
+            ...remote.state,
+            managerArchive: cleanedManagerArchive,
+            accountsArchive: cleanedAccountsArchive,
+            leaveArchive: cleanedLeaveArchive,
+            custodyArchive: cleanedCustodyArchive,
+            deletedArchive: cleanedDeletedArchive,
+          };
+
+          applyRemoteSnapshotLocally(nextState, cleanedDeletedMgr);
+          if (!isGuest) {
+            markInitialFirebaseMigrationDone();
+          }
+          return;
+        }
+
+        // Merge dirty local edits or pre-existing archives with remote snapshot
+        const { state: mergedState, deletedManagerRecords: mergedDeletedMgr } =
+          mergeWorkspaceForSync({
+            remote,
+            localState: storeRef.current.current,
+            localDeletedMgr: deletedManagerRecordsRef.current,
+            dirtySections: dirty,
+            isInitialMigration: needsInitialMigration,
+            hadExistingLocalStorage: hadExistingLocalStorageRef.current,
+            tombstones: mergedTombstones,
+          });
+
+        const mergedSnaps = computeSectionSnapshots(mergedState, mergedDeletedMgr);
+        const remoteSnaps = computeSectionSnapshots(remote.state, remote.deletedManagerRecords);
+        const sectionsToPush = new Set<WorkspaceSectionKey>();
+        for (const key of ALL_WORKSPACE_SECTIONS) {
+          if (mergedSnaps[key] !== remoteSnaps[key]) {
+            sectionsToPush.add(key);
+          }
+        }
+
+        applyRemoteSnapshotLocally(mergedState, mergedDeletedMgr);
+        markInitialFirebaseMigrationDone();
+
+        if (sectionsToPush.size > 0) {
+          saveDirtySections(sectionsToPush);
           void flushDirtyToFirebase();
+        } else {
+          clearDirtySections();
         }
-        return;
-      }
-
-      const remote = parseFirebaseWorkspaceSnapshot(raw);
-      const isInitial = !hasInitialRemoteSyncRef.current;
-      hasInitialRemoteSyncRef.current = true;
-
-      if (!isInitial && remote.senderId && remote.senderId === clientIdRef.current) {
-        return;
-      }
-
-      const mergedTombstones = saveLocalTombstones(
-        filterTombstonesMap(
-          mergeTombstones(remote.tombstones, loadLocalTombstones()),
-          pendingRemovedTombstonesRef.current
-        )
-      );
-
-      const dirty = isGuest ? new Set<WorkspaceSectionKey>() : loadDirtySections();
-      const needsInitialMigration =
-        isInitial && !isGuest && !hasCompletedInitialFirebaseMigration();
-
-      if (dirty.size === 0 && !needsInitialMigration) {
-        // Clean real-time update from another device
-        const cleanedManagerArchive = remote.state.managerArchive.filter(
-          (item) => !mergedTombstones[`mgr:${item.id}`]
-        );
-        const cleanedAccountsArchive = remote.state.accountsArchive.filter(
-          (item) => !mergedTombstones[`acc:${item.id}`]
-        );
-        const cleanedLeaveArchive = remote.state.leaveArchive.filter(
-          (item) => !mergedTombstones[`leave:${item.id}`]
-        );
-        const cleanedCustodyArchive = (remote.state.custodyArchive || []).filter(
-          (item) => !mergedTombstones[`cust:${item.id}`]
-        );
-        const cleanedDeletedArchive = (remote.state.deletedArchive || []).filter(
-          (item) => !mergedTombstones[`del:${item.id}`]
-        );
-        const cleanedDeletedMgr = remote.deletedManagerRecords.filter(
-          (item) => !mergedTombstones[`dmgr:${item.id}`]
-        );
-
-        const nextState: AppState = {
-          ...remote.state,
-          managerArchive: cleanedManagerArchive,
-          accountsArchive: cleanedAccountsArchive,
-          leaveArchive: cleanedLeaveArchive,
-          custodyArchive: cleanedCustodyArchive,
-          deletedArchive: cleanedDeletedArchive,
-        };
-
-        applyRemoteSnapshotLocally(nextState, cleanedDeletedMgr);
-        if (!isGuest) {
-          markInitialFirebaseMigrationDone();
-        }
-        return;
-      }
-
-      // Merge dirty local edits or pre-existing archives with remote snapshot
-      const { state: mergedState, deletedManagerRecords: mergedDeletedMgr } =
-        mergeWorkspaceForSync({
-          remote,
-          localState: storeRef.current.current,
-          localDeletedMgr: deletedManagerRecordsRef.current,
-          dirtySections: dirty,
-          isInitialMigration: needsInitialMigration,
-          hadExistingLocalStorage: hadExistingLocalStorageRef.current,
-          tombstones: mergedTombstones,
-        });
-
-      const mergedSnaps = computeSectionSnapshots(mergedState, mergedDeletedMgr);
-      const remoteSnaps = computeSectionSnapshots(remote.state, remote.deletedManagerRecords);
-      const sectionsToPush = new Set<WorkspaceSectionKey>(dirty);
-      for (const key of ALL_WORKSPACE_SECTIONS) {
-        if (mergedSnaps[key] !== remoteSnaps[key]) {
-          sectionsToPush.add(key);
+      },
+      (err) => {
+        if (disposed) return;
+        if (isFirebasePermissionDeniedError(err)) {
+          onSyncErrorRef.current?.(
+            'PERMISSION_DENIED',
+            'تعذرت المزامنة مع Firebase: يرجى فتح صلاحيات القراءة والكتابة (Rules) في Firebase Realtime Database.'
+          );
         }
       }
-
-      applyRemoteSnapshotLocally(mergedState, mergedDeletedMgr);
-      markInitialFirebaseMigrationDone();
-
-      if (sectionsToPush.size > 0) {
-        markDirtySections(sectionsToPush);
-        void flushDirtyToFirebase();
-      } else {
-        clearDirtySections();
-      }
-    });
+    );
 
     const unsubscribeConnected = subscribeFirebaseConnected((connected) => {
       if (disposed) return;
@@ -2753,15 +2835,36 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
     });
 
     const handleOnline = () => {
-      if (!disposed && !isGuest) {
+      if (!disposed) {
+        wakeFirebaseRealtimeConnection();
+        if (!isGuest) {
+          void reconcileAndPushOfflineEdits();
+        }
+      }
+    };
+
+    let lastResumeCheck = 0;
+    const handleResume = () => {
+      if (disposed) return;
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastResumeCheck < 1500) return;
+      lastResumeCheck = now;
+      wakeFirebaseRealtimeConnection();
+      if (!isGuest) {
         void reconcileAndPushOfflineEdits();
       }
     };
+
     window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleResume);
+    document.addEventListener('visibilitychange', handleResume);
 
     return () => {
       disposed = true;
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleResume);
+      document.removeEventListener('visibilitychange', handleResume);
       unsubscribeWorkspace();
       unsubscribeConnected();
     };
@@ -2895,6 +2998,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
   }, []);
 
   const clearVault = useCallback(() => {
+    immediateFlushRef.current = true;
     setStore((prev) => ({
       history: pushUndo(prev.history, 'مسح جدول الخزنة بالكامل', prev.current),
       current: {
@@ -3590,6 +3694,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
 
   const setAccountsRiyalCount = useCallback((denom: AccountsRiyalDenom, count: number) => {
     const safeCount = Number.isFinite(count) && count >= 0 ? Math.floor(count) : 0;
+    const now = Date.now();
     setStore((prev) => {
       const currentAcc = normalizeAccountsSheet(prev.current.accounts);
       return {
@@ -3602,6 +3707,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
               ...currentAcc.riyalCounts,
               [denom]: safeCount,
             },
+            updatedAt: now,
           },
         },
       };
@@ -3610,6 +3716,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
 
   const setAccountsDollarCount = useCallback((denom: AccountsDollarDenom, count: number) => {
     const safeCount = Number.isFinite(count) && count >= 0 ? Math.floor(count) : 0;
+    const now = Date.now();
     setStore((prev) => {
       const currentAcc = normalizeAccountsSheet(prev.current.accounts);
       return {
@@ -3622,6 +3729,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
               ...currentAcc.dollarCounts,
               [denom]: safeCount,
             },
+            updatedAt: now,
           },
         },
       };
@@ -3647,6 +3755,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
         >
       >
     ) => {
+      const now = Date.now();
       setStore((prev) => {
         const currentAcc = normalizeAccountsSheet(prev.current.accounts);
         const mergedRaw: AccountsSheetData = {
@@ -3655,6 +3764,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
           riyalCounts: patch.riyalCounts
             ? { ...currentAcc.riyalCounts, ...patch.riyalCounts }
             : currentAcc.riyalCounts,
+          updatedAt: now,
         };
         return {
           ...prev,
@@ -3669,11 +3779,12 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
   );
 
   const clearAccountsSheet = useCallback(() => {
+    const now = Date.now();
+    immediateFlushRef.current = true;
     setStore((prev) => {
       const snap = normalizeAccountsSheet(prev.current.accounts);
       let nextDeleted = prev.current.deletedArchive;
       if (hasAccountsContent(snap)) {
-        const now = Date.now();
         const cloned: AccountsSheetData = {
           ...snap,
           riyalCounts: { ...snap.riyalCounts },
@@ -3694,7 +3805,10 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
         history: pushUndo(prev.history, 'مسح جدول الحسابات بالكامل', prev.current),
         current: {
           ...prev.current,
-          accounts: createEmptyAccountsSheet(),
+          accounts: {
+            ...createEmptyAccountsSheet(),
+            updatedAt: now,
+          },
           deletedArchive: nextDeleted,
         },
       };
@@ -4718,6 +4832,8 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
     );
     if (!existing) return null;
 
+    const now = Date.now();
+    immediateFlushRef.current = true;
     setStore((prev) => {
       const target = normalizeAccountsArchive(prev.current.accountsArchive).find(
         (item) => item.id === recordId
@@ -4732,6 +4848,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
             ...restored,
             riyalCounts: { ...restored.riyalCounts },
             dollarCounts: { ...restored.dollarCounts },
+            updatedAt: now,
           },
         },
       };
@@ -5435,7 +5552,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
           current: {
             rooms: importedRooms,
             companies: importedCompanies,
-            vault: { ...createEmptyVault(), ...(parsed.vault || {}) },
+            vault: normalizeVaultCounts(parsed.vault),
             accounts: normalizeAccountsSheet(parsed.accounts),
             leaveRequest: normalizeLeaveRequest(parsed.leaveRequest),
             purchaseOrder: normalizePurchaseOrder(parsed.purchaseOrder),

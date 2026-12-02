@@ -2,6 +2,7 @@ import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   get,
   getDatabase,
+  goOnline,
   onValue,
   ref,
   update,
@@ -401,6 +402,19 @@ export function computeSectionSnapshots(
   return out;
 }
 
+const TOMBSTONE_RELEVANT_SECTIONS = new Set<WorkspaceSectionKey>([
+  'rooms',
+  'companies',
+  'managerArchive',
+  'accountsArchive',
+  'leaveArchive',
+  'custodyArchive',
+  'deletedArchive',
+  'deletedManagerRecords',
+  'certificates',
+  'templateImages',
+]);
+
 export function buildRtdbPatchForSections(
   state: AppState,
   deletedManagerRecords: ManagerSavedRecord[],
@@ -410,7 +424,11 @@ export function buildRtdbPatchForSections(
   removedTombstoneIds?: Iterable<string>
 ): Record<string, unknown> {
   const patch: Record<string, unknown> = {};
+  let needsTombstoneSync = false;
   for (const key of keys) {
+    if (TOMBSTONE_RELEVANT_SECTIONS.has(key)) {
+      needsTombstoneSync = true;
+    }
     if (key === 'templateImages') {
       patch.templateImages = encodeTemplateImagesForRtdb(state.templateImages);
     } else {
@@ -419,13 +437,15 @@ export function buildRtdbPatchForSections(
   }
 
   const removedSet = new Set<string>(removedTombstoneIds || []);
-  for (const [id, ts] of Object.entries(pruneTombstones(tombstones))) {
-    if (!removedSet.has(id)) {
-      patch[`tombstones/${encodeRtdbMapKey(id)}`] = ts;
+  if (needsTombstoneSync || removedSet.size > 0) {
+    for (const [id, ts] of Object.entries(pruneTombstones(tombstones))) {
+      if (!removedSet.has(id)) {
+        patch[`tombstones/${encodeRtdbMapKey(id)}`] = ts;
+      }
     }
-  }
-  for (const id of removedSet) {
-    patch[`tombstones/${encodeRtdbMapKey(id)}`] = null;
+    for (const id of removedSet) {
+      patch[`tombstones/${encodeRtdbMapKey(id)}`] = null;
+    }
   }
 
   patch['meta/updatedAt'] = Date.now();
@@ -463,6 +483,27 @@ export function subscribeFirebaseConnected(onChange: (connected: boolean) => voi
     () => {
       onChange(false);
     }
+  );
+}
+
+export function wakeFirebaseRealtimeConnection(): void {
+  const db = getFirebaseDb();
+  if (!db) return;
+  try {
+    goOnline(db);
+  } catch {
+    // ignore
+  }
+}
+
+export function isFirebasePermissionDeniedError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = 'code' in err ? String((err as { code?: unknown }).code || '') : '';
+  const message = 'message' in err ? String((err as { message?: unknown }).message || '') : '';
+  return (
+    code.toUpperCase().includes('PERMISSION_DENIED') ||
+    message.toUpperCase().includes('PERMISSION_DENIED') ||
+    message.toLowerCase().includes('permission denied')
   );
 }
 

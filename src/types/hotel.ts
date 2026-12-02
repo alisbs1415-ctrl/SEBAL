@@ -45,6 +45,7 @@ export interface AccountsSheetData {
   signature: string;
   linkedHotel?: LinkedHotelKey | null;
   hotelRiyalBreakdowns?: HotelRiyalBreakdowns;
+  updatedAt?: number;
 }
 
 export type LeaveType = 'annual' | 'emergency' | 'sick' | 'unpaid' | 'other' | '';

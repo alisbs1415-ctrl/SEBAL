@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BottomNav } from './components/BottomNav';
 import { DistributionTab } from './components/DistributionTab';
 import type { CroquisMode } from './components/HotelCroquisSheet';
@@ -86,6 +86,17 @@ export default function App() {
     logout,
   } = useAuth();
 
+  const syncNotifyRef = useRef<((text: string, tone?: ToastMessage['tone']) => void) | null>(null);
+  const shownPermissionErrorRef = useRef(false);
+
+  const handleSyncError = useCallback((code: string, message: string) => {
+    if (code === 'PERMISSION_DENIED') {
+      if (shownPermissionErrorRef.current) return;
+      shownPermissionErrorRef.current = true;
+      syncNotifyRef.current?.(message, 'red');
+    }
+  }, []);
+
   const {
     state,
     history,
@@ -171,6 +182,7 @@ export default function App() {
     isAuthenticated,
     isGuest,
     sessionToken,
+    onSyncError: handleSyncError,
   });
 
   const [activeTab, setActiveTab] = useState<TabId>(() => loadSavedTab());
@@ -247,6 +259,7 @@ export default function App() {
     },
     []
   );
+  syncNotifyRef.current = notify;
 
   const notifyGuestBlocked = useCallback(() => {
     notify('وضع الضيف للمشاهدة فقط — سجّل الدخول للتعديل.', 'amber');
