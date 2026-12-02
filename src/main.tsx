@@ -16,7 +16,20 @@ if (import.meta.env.DEV) {
   }
 } else {
   const SW_RELOAD_FLAG = 'sebal_sw_reloaded_at';
+  const UPDATE_REAUTH_KEY = 'sebal_update_reauth_required';
+  const SAVED_AUTH_KEY = 'sebal_auth_saved_v1';
+  const TAB_AUTH_KEY = 'sebal_auth_session_v1';
   let hadController = Boolean(navigator.serviceWorker?.controller);
+
+  const markUpdateReauthPending = () => {
+    try {
+      localStorage.setItem(UPDATE_REAUTH_KEY, '1');
+      localStorage.removeItem(SAVED_AUTH_KEY);
+      sessionStorage.removeItem(TAB_AUTH_KEY);
+    } catch {
+      // ignore storage restrictions
+    }
+  };
 
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -31,6 +44,7 @@ if (import.meta.env.DEV) {
       } catch {
         // ignore sessionStorage restrictions
       }
+      markUpdateReauthPending();
       window.location.reload();
     });
   }
@@ -53,6 +67,7 @@ if (import.meta.env.DEV) {
         const lastReload = Number(sessionStorage.getItem(SW_RELOAD_FLAG) || '0');
         if (Date.now() - lastReload < 15_000) return;
         sessionStorage.setItem(SW_RELOAD_FLAG, String(Date.now()));
+        markUpdateReauthPending();
         if ('caches' in window) {
           const names = await caches.keys();
           await Promise.all(names.map((n) => caches.delete(n)));

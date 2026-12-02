@@ -16,10 +16,32 @@ interface StoredAuthState {
   username: string;
   remember: boolean;
   savedAt: number;
+  buildVersion?: string;
 }
 
 const SAVED_AUTH_KEY = 'sebal_auth_saved_v1';
 const TAB_AUTH_KEY = 'sebal_auth_session_v1';
+const UPDATE_REAUTH_KEY = 'sebal_update_reauth_required';
+const CURRENT_BUILD_ID =
+  import.meta.env.PROD && typeof __APP_BUILD_ID__ === 'string'
+    ? __APP_BUILD_ID__
+    : 'dev';
+
+function loadUpdateNoticeFlag(): boolean {
+  try {
+    return localStorage.getItem(UPDATE_REAUTH_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function clearUpdateNoticeFlag() {
+  try {
+    localStorage.removeItem(UPDATE_REAUTH_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function loadInitialAuth(): {
   status: AuthStatus;
@@ -35,6 +57,12 @@ function loadInitialAuth(): {
         typeof parsed.username === 'string' &&
         parsed.username
       ) {
+        if (import.meta.env.PROD && parsed.buildVersion !== CURRENT_BUILD_ID) {
+          localStorage.removeItem(SAVED_AUTH_KEY);
+          sessionStorage.removeItem(TAB_AUTH_KEY);
+          localStorage.setItem(UPDATE_REAUTH_KEY, '1');
+          return { status: 'unauthenticated', username: '', remembered: false };
+        }
         return {
           status: 'authenticated',
           username: parsed.username,
@@ -49,6 +77,12 @@ function loadInitialAuth(): {
         (parsed.status === 'authenticated' || parsed.status === 'guest') &&
         typeof parsed.username === 'string'
       ) {
+        if (import.meta.env.PROD && parsed.buildVersion !== CURRENT_BUILD_ID) {
+          localStorage.removeItem(SAVED_AUTH_KEY);
+          sessionStorage.removeItem(TAB_AUTH_KEY);
+          localStorage.setItem(UPDATE_REAUTH_KEY, '1');
+          return { status: 'unauthenticated', username: '', remembered: false };
+        }
         return {
           status: parsed.status,
           username: parsed.username,
@@ -75,9 +109,12 @@ export function useAuth() {
 
   // Kept strictly in React memory for Authorization: Bearer API & WS requests
   const [sessionToken, setSessionToken] = useState<string | null>(null);
-  const [needsServerReauth, setNeedsServerReauth] = useState(false);
+  const [updateReauthNotice, setUpdateReauthNotice] = useState<boolean>(() =>
+    loadUpdateNoticeFlag()
+  );
   const [vaultStaffNames, setVaultStaffNames] = useState<string[]>([...VAULT_SAVE_STAFF_NAMES]);
   const isStaticHostRef = useRef(false);
+  const isServerlessNoDbHostRef = useRef(false);
 
   const persistSession = useCallback(
     (status: 'authenticated' | 'guest', username: string, remember: boolean) => {
@@ -86,6 +123,7 @@ export function useAuth() {
         username,
         remember,
         savedAt: Date.now(),
+        buildVersion: CURRENT_BUILD_ID,
       };
       try {
         if (remember && status === 'authenticated') {
@@ -148,14 +186,9 @@ export function useAuth() {
     return vaultStaffNames;
   }, [sessionToken, vaultStaffNames]);
 
-  // Verify existing server session cookie when restored from storage online
+  // Detect runtime environment (static host vs serverless Pages vs Express) without nagging re-auth prompts
   useEffect(() => {
-    if (auth.status === 'unauthenticated') {
-      setNeedsServerReauth(false);
-      return;
-    }
-    if (isStaticHostRef.current) {
-      setNeedsServerReauth(false);
+    if (auth.status === 'unauthenticated' || isStaticHostRef.current) {
       return;
     }
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -173,15 +206,19 @@ export function useAuth() {
           });
           if (isMissingApiBackendResponse(res)) {
             isStaticHostRef.current = true;
-            if (!cancelled) setNeedsServerReauth(false);
             return;
           }
           if (!cancelled && res.ok) {
-            const data = (await res.json().catch(() => ({}))) as { sessionToken?: string };
+            const data = (await res.json().catch(() => ({}))) as {
+              sessionToken?: string;
+              persistentWorkspace?: boolean;
+            };
+            if (data.persistentWorkspace === false) {
+              isServerlessNoDbHostRef.current = true;
+            }
             if (data.sessionToken) {
               setSessionToken(data.sessionToken);
             }
-            setNeedsServerReauth(false);
           }
           return;
         }
@@ -197,21 +234,14 @@ export function useAuth() {
         if (cancelled) return;
         if (isMissingApiBackendResponse(res)) {
           isStaticHostRef.current = true;
-          setNeedsServerReauth(false);
           return;
         }
         if (!res.ok) return;
         const data = (await res.json().catch(() => ({}))) as {
-          authenticated?: boolean;
-          role?: string;
           persistentWorkspace?: boolean;
         };
-        if (!cancelled) {
-          if (data.persistentWorkspace === false) {
-            setNeedsServerReauth(false);
-            return;
-          }
-          setNeedsServerReauth(!data.authenticated || data.role !== 'admin');
+        if (data.persistentWorkspace === false) {
+          isServerlessNoDbHostRef.current = true;
         }
       } catch {
         // Offline — keep working seamlessly with local storage
@@ -255,8 +285,9 @@ export function useAuth() {
           };
         }
         const verifiedName = result.username || username;
+        clearUpdateNoticeFlag();
+        setUpdateReauthNotice(false);
         setSessionToken(null);
-        setNeedsServerReauth(false);
         persistSession('authenticated', verifiedName, rememberMe);
         setAuth({
           status: 'authenticated',
@@ -290,6 +321,7 @@ export function useAuth() {
           ok?: boolean;
           username?: string;
           sessionToken?: string;
+          persistentWorkspace?: boolean;
           error?: string;
         };
 
@@ -302,9 +334,13 @@ export function useAuth() {
           };
         }
 
+        if (data.persistentWorkspace === false) {
+          isServerlessNoDbHostRef.current = true;
+        }
         const verifiedName = data.username || username;
+        clearUpdateNoticeFlag();
+        setUpdateReauthNotice(false);
         setSessionToken(data.sessionToken || null);
-        setNeedsServerReauth(false);
         persistSession('authenticated', verifiedName, rememberMe);
         setAuth({
           status: 'authenticated',
@@ -347,10 +383,18 @@ export function useAuth() {
         }
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
+          persistentWorkspace?: boolean;
           error?: string;
         };
-        if (res.status === 401 && data.error?.includes('انتهت الجلسة')) {
-          setNeedsServerReauth(true);
+        if (data.persistentWorkspace === false) {
+          isServerlessNoDbHostRef.current = true;
+        }
+        if (
+          res.status === 401 &&
+          isServerlessNoDbHostRef.current &&
+          data.error?.includes('انتهت الجلسة')
+        ) {
+          return await verifyManagerPinRemoteClient(pin);
         }
         if (!res.ok || !data.ok) {
           return {
@@ -394,10 +438,18 @@ export function useAuth() {
         }
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
+          persistentWorkspace?: boolean;
           error?: string;
         };
-        if (res.status === 401 && data.error?.includes('انتهت الجلسة')) {
-          setNeedsServerReauth(true);
+        if (data.persistentWorkspace === false) {
+          isServerlessNoDbHostRef.current = true;
+        }
+        if (
+          res.status === 401 &&
+          isServerlessNoDbHostRef.current &&
+          data.error?.includes('انتهت الجلسة')
+        ) {
+          return await verifyTemplatesPinRemoteClient(pin);
         }
         if (!res.ok || !data.ok) {
           return {
@@ -447,10 +499,18 @@ export function useAuth() {
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
           staffName?: string;
+          persistentWorkspace?: boolean;
           error?: string;
         };
-        if (res.status === 401 && data.error?.includes('انتهت الجلسة')) {
-          setNeedsServerReauth(true);
+        if (data.persistentWorkspace === false) {
+          isServerlessNoDbHostRef.current = true;
+        }
+        if (
+          res.status === 401 &&
+          isServerlessNoDbHostRef.current &&
+          data.error?.includes('انتهت الجلسة')
+        ) {
+          return await verifyVaultStaffPasswordRemoteClient(staffName, password);
         }
         if (!res.ok || !data.ok) {
           return {
@@ -470,8 +530,9 @@ export function useAuth() {
   );
 
   const loginAsGuest = useCallback(async () => {
+    clearUpdateNoticeFlag();
+    setUpdateReauthNotice(false);
     setSessionToken(null);
-    setNeedsServerReauth(false);
     persistSession('guest', 'ضيف', false);
     setAuth({
       status: 'guest',
@@ -492,7 +553,13 @@ export function useAuth() {
         return;
       }
       if (res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { sessionToken?: string };
+        const data = (await res.json().catch(() => ({}))) as {
+          sessionToken?: string;
+          persistentWorkspace?: boolean;
+        };
+        if (data.persistentWorkspace === false) {
+          isServerlessNoDbHostRef.current = true;
+        }
         if (data.sessionToken) {
           setSessionToken(data.sessionToken);
         }
@@ -504,7 +571,6 @@ export function useAuth() {
 
   const logout = useCallback(async () => {
     setSessionToken(null);
-    setNeedsServerReauth(false);
     try {
       localStorage.removeItem(SAVED_AUTH_KEY);
       sessionStorage.removeItem(TAB_AUTH_KEY);
@@ -537,13 +603,12 @@ export function useAuth() {
     isGuest: auth.status === 'guest',
     isAuthenticated: auth.status !== 'unauthenticated',
     sessionToken,
-    needsServerReauth,
+    updateReauthNotice,
     vaultStaffNames,
     fetchVaultStaffNames,
     verifyManagerPin,
     verifyTemplatesPin,
     verifyVaultPassword,
-    markServerAuthRequired: useCallback(() => setNeedsServerReauth(true), []),
     login,
     loginAsGuest,
     logout,

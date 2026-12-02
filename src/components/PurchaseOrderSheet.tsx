@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Archive, Plus, Printer, Save, Trash2 } from 'lucide-react';
+import { Archive, Minus, Plus, Printer, Save, Trash2 } from 'lucide-react';
 import type { PurchaseOrderData, PurchaseOrderRow } from '../types/hotel';
 import {
   PURCHASE_LOGO_URL,
@@ -14,6 +14,7 @@ interface PurchaseOrderSheetProps {
   onUpdate: (patch: Partial<PurchaseOrderData>) => void;
   onUpdateRow: (index: number, patch: Partial<PurchaseOrderRow>) => void;
   onAddRow: () => void;
+  onRemoveRow?: () => void;
   onRequestClear: () => void;
   onPrint?: () => void;
   onSaveArchive?: () => void;
@@ -50,6 +51,7 @@ export function PurchaseOrderSheet({
   onUpdate,
   onUpdateRow,
   onAddRow,
+  onRemoveRow,
   onRequestClear,
   onPrint,
   onSaveArchive,
@@ -308,17 +310,30 @@ export function PurchaseOrderSheet({
           </table>
         </div>
 
-        {/* Add extra row button */}
+        {/* Add & Remove row buttons */}
         {!isGuest && (
-          <div className="flex justify-start">
+          <div className="flex flex-wrap items-center justify-start gap-2">
             <button
               type="button"
               onClick={onAddRow}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-white/15 bg-[#101615] hover:border-[#4BB5A9]/50 text-xs font-bold text-slate-300 hover:text-white transition-colors"
+              disabled={purchaseOrder.rows.length >= 60}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-white/15 bg-[#101615] hover:border-[#4BB5A9]/50 disabled:opacity-45 disabled:pointer-events-none text-xs font-bold text-slate-300 hover:text-white transition-colors"
             >
               <Plus className="w-3.5 h-3.5 text-[#4BB5A9]" />
               <span>إضافة صف</span>
             </button>
+
+            {onRemoveRow && (
+              <button
+                type="button"
+                onClick={onRemoveRow}
+                disabled={purchaseOrder.rows.length <= 1}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-rose-500/30 bg-[#101615] hover:border-rose-400/60 hover:bg-rose-500/10 disabled:opacity-45 disabled:pointer-events-none text-xs font-bold text-rose-300 hover:text-rose-200 transition-colors"
+              >
+                <Minus className="w-3.5 h-3.5 text-rose-400" />
+                <span>مسح صف</span>
+              </button>
+            )}
           </div>
         )}
 

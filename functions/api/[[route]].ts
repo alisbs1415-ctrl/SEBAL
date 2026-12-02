@@ -4,11 +4,17 @@ const REMOTE_PASSWORDS_URL =
 const SESSION_COOKIE_NAME = 'sebal_session';
 const FETCH_TIMEOUT_MS = 4500;
 
+interface KVNamespaceLike {
+  get: (key: string, type?: 'text' | 'json') => Promise<unknown>;
+  put: (key: string, value: string) => Promise<void>;
+}
+
 interface PagesEnv {
   SESSION_SECRET?: string;
   AUTH_USERNAME?: string;
   AUTH_PASSWORD?: string;
   GEMINI_API_KEY?: string;
+  SEBAL_KV?: KVNamespaceLike;
   [key: string]: unknown;
 }
 
@@ -465,7 +471,11 @@ export async function onRequest(context: PagesFunctionContext): Promise<Response
     const session = await getAuthenticatedSession(request, env);
     if (!session || session.r !== 'admin') {
       return jsonResponse(
-        { ok: false, error: 'انتهت الجلسة — يرجى تسجيل الدخول بحساب المسؤول أولاً.' },
+        {
+          ok: false,
+          persistentWorkspace: Boolean(env?.SEBAL_KV),
+          error: 'انتهت الجلسة — يرجى تسجيل الدخول بحساب المسؤول أولاً.',
+        },
         401
       );
     }
@@ -503,7 +513,11 @@ export async function onRequest(context: PagesFunctionContext): Promise<Response
     const session = await getAuthenticatedSession(request, env);
     if (!session || session.r !== 'admin') {
       return jsonResponse(
-        { ok: false, error: 'انتهت الجلسة — يرجى تسجيل الدخول بحساب المسؤول أولاً.' },
+        {
+          ok: false,
+          persistentWorkspace: Boolean(env?.SEBAL_KV),
+          error: 'انتهت الجلسة — يرجى تسجيل الدخول بحساب المسؤول أولاً.',
+        },
         401
       );
     }
@@ -554,7 +568,11 @@ export async function onRequest(context: PagesFunctionContext): Promise<Response
     const session = await getAuthenticatedSession(request, env);
     if (!session || session.r !== 'admin') {
       return jsonResponse(
-        { ok: false, error: 'انتهت الجلسة — يرجى تسجيل الدخول بحساب المسؤول أولاً.' },
+        {
+          ok: false,
+          persistentWorkspace: Boolean(env?.SEBAL_KV),
+          error: 'انتهت الجلسة — يرجى تسجيل الدخول بحساب المسؤول أولاً.',
+        },
         401
       );
     }
@@ -647,6 +665,26 @@ export async function onRequest(context: PagesFunctionContext): Promise<Response
     if (!session) {
       return jsonResponse({ error: 'يرجى تسجيل الدخول للمزامنة.' }, 401);
     }
+    if (env?.SEBAL_KV) {
+      try {
+        const stored = (await env.SEBAL_KV.get('workspace_snapshot_v1', 'json')) as {
+          state?: unknown;
+          history?: unknown;
+          revision?: number;
+          updatedAt?: number;
+        } | null;
+        return jsonResponse({
+          ok: true,
+          persistent: true,
+          state: stored?.state || null,
+          history: Array.isArray(stored?.history) ? stored.history : [],
+          revision: stored?.revision || 0,
+          updatedAt: stored?.updatedAt || 0,
+        });
+      } catch {
+        // fall through cleanly
+      }
+    }
     return jsonResponse({
       ok: true,
       persistent: false,
@@ -665,6 +703,28 @@ export async function onRequest(context: PagesFunctionContext): Promise<Response
         { error: 'غير مصرح بالتعديل — يرجى تسجيل الدخول بحساب المسؤول.' },
         401
       );
+    }
+    if (env?.SEBAL_KV) {
+      const body = await readJsonBody<{ state?: unknown; history?: unknown }>(request);
+      if (body && body.state && typeof body.state === 'object') {
+        const snapshot = {
+          state: body.state,
+          history: Array.isArray(body.history) ? body.history.slice(0, 20) : [],
+          revision: Date.now(),
+          updatedAt: Date.now(),
+        };
+        try {
+          await env.SEBAL_KV.put('workspace_snapshot_v1', JSON.stringify(snapshot));
+          return jsonResponse({
+            ok: true,
+            persistent: true,
+            revision: snapshot.revision,
+            updatedAt: snapshot.updatedAt,
+          });
+        } catch {
+          // fall through cleanly
+        }
+      }
     }
     return jsonResponse({
       ok: true,

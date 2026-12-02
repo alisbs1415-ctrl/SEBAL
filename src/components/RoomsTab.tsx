@@ -183,6 +183,7 @@ interface RoomsTabProps {
   onUpdatePurchaseOrder: (patch: Partial<PurchaseOrderData>) => void;
   onUpdatePurchaseOrderRow: (index: number, patch: Partial<PurchaseOrderRow>) => void;
   onAddPurchaseOrderRow: () => void;
+  onRemovePurchaseOrderRow?: () => void;
   onClearPurchaseOrder: () => void;
   onUpdateWorkCommencement: (patch: Partial<WorkCommencementData>) => void;
   onClearWorkCommencement: () => void;
@@ -367,6 +368,7 @@ export function RoomsTab({
   onUpdatePurchaseOrder,
   onUpdatePurchaseOrderRow,
   onAddPurchaseOrderRow,
+  onRemovePurchaseOrderRow,
   onClearPurchaseOrder,
   onUpdateWorkCommencement,
   onClearWorkCommencement,
@@ -1086,6 +1088,7 @@ export function RoomsTab({
               onUpdate={onUpdatePurchaseOrder}
               onUpdateRow={onUpdatePurchaseOrderRow}
               onAddRow={onAddPurchaseOrderRow}
+              onRemoveRow={onRemovePurchaseOrderRow}
               onRequestClear={() => setConfirmClearPurchase(true)}
               onPrint={() => {
                 window.focus();

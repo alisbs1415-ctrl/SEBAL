@@ -75,13 +75,12 @@ export default function App() {
     isGuest,
     username,
     sessionToken,
-    needsServerReauth,
+    updateReauthNotice,
     vaultStaffNames,
     fetchVaultStaffNames,
     verifyManagerPin,
     verifyTemplatesPin,
     verifyVaultPassword,
-    markServerAuthRequired,
     login,
     loginAsGuest,
     logout,
@@ -103,6 +102,7 @@ export default function App() {
     updatePurchaseOrder,
     updatePurchaseOrderRow,
     addPurchaseOrderRow,
+    removePurchaseOrderRow,
     clearPurchaseOrder,
     updateWorkCommencement,
     clearWorkCommencement,
@@ -170,7 +170,6 @@ export default function App() {
     isAuthenticated,
     isGuest,
     sessionToken,
-    onServerAuthRequired: markServerAuthRequired,
   });
 
   const [activeTab, setActiveTab] = useState<TabId>(() => loadSavedTab());
@@ -287,7 +286,13 @@ export default function App() {
   };
 
   if (!isAuthenticated) {
-    return <LoginScreen onLogin={login} onGuestLogin={loginAsGuest} />;
+    return (
+      <LoginScreen
+        onLogin={login}
+        onGuestLogin={loginAsGuest}
+        updateNotice={updateReauthNotice}
+      />
+    );
   }
 
   const isLaptop = layoutMode === 'laptop';
@@ -388,18 +393,6 @@ export default function App() {
                 className="px-2.5 py-0.5 rounded-md bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold"
               >
                 تسجيل الدخول
-              </button>
-            </div>
-          )}
-          {!isGuest && needsServerReauth && (
-            <div className="bg-amber-500/15 border-b border-amber-500/35 px-4 py-1.5 text-xs text-amber-200 flex items-center justify-center gap-3">
-              <span>أعد تسجيل الدخول لتفعيل المزامنة الفورية بين الأجهزة</span>
-              <button
-                type="button"
-                onClick={() => void logout()}
-                className="px-2.5 py-0.5 rounded-md bg-amber-500 hover:bg-amber-400 text-[#0B1211] text-[11px] font-bold"
-              >
-                تأكيد الدخول
               </button>
             </div>
           )}
@@ -517,6 +510,13 @@ export default function App() {
                 return;
               }
               addPurchaseOrderRow();
+            }}
+            onRemovePurchaseOrderRow={() => {
+              if (isGuest) {
+                notifyGuestBlocked();
+                return;
+              }
+              removePurchaseOrderRow();
             }}
             onClearPurchaseOrder={() => {
               if (isGuest) {

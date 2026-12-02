@@ -77,6 +77,11 @@ import {
   sanitizeSafeTemplateImageUrl,
 } from '../utils/roomHelpers';
 import { isMissingApiBackendResponse } from '../utils/remoteAuthClient';
+import {
+  loadDurableSnapshot,
+  saveDurableAppState,
+  saveDurableDeletedManagerRecords,
+} from '../utils/durableStorage';
 
 const STORAGE_KEY = 'hotel_ops_state_v1';
 const HISTORY_KEY = 'hotel_ops_history_v1';
@@ -223,8 +228,12 @@ function normalizePurchaseOrder(raw?: Partial<PurchaseOrderData> | null): Purcha
   if (!raw || typeof raw !== 'object') return base;
   const s = (val: unknown, fallback = '') => (typeof val === 'string' ? val : fallback);
   const rawRows = Array.isArray(raw.rows) ? raw.rows : [];
+  const rowCount =
+    rawRows.length > 0
+      ? Math.max(1, Math.min(rawRows.length, 60))
+      : DEFAULT_PURCHASE_ROW_COUNT;
   const rows: PurchaseOrderRow[] = Array.from(
-    { length: Math.max(DEFAULT_PURCHASE_ROW_COUNT, Math.min(rawRows.length, 60)) },
+    { length: rowCount },
     (_, idx) => {
       const r = (rawRows[idx] && typeof rawRows[idx] === 'object'
         ? rawRows[idx]
@@ -798,14 +807,13 @@ function loadDeletedManagerRecords(): ManagerSavedRecord[] {
 }
 
 function saveDeletedManagerRecords(records: ManagerSavedRecord[]) {
+  const normalized = normalizeManagerArchive(records).slice(0, 200);
   try {
-    localStorage.setItem(
-      MANAGER_DELETED_RECORDS_KEY,
-      JSON.stringify(normalizeManagerArchive(records).slice(0, 200))
-    );
+    localStorage.setItem(MANAGER_DELETED_RECORDS_KEY, JSON.stringify(normalized));
   } catch {
     // ignore
   }
+  void saveDurableDeletedManagerRecords(normalized);
 }
 
 function loadDeletedArchiveIds(): Set<string> {
@@ -1747,6 +1755,16 @@ function loadHistoryFromStorage(): UndoEntry[] {
 }
 
 function persistStoreToStorage(current: AppState, history: UndoEntry[]) {
+  // Always persist all archives & full state to IndexedDB (high quota, survives updates/logout)
+  void saveDurableAppState(current);
+
+  // Persist individual archive backups FIRST so localStorage quota pressure never drops archives
+  saveBackupArchive(current.managerArchive);
+  saveBackupAccountsArchive(current.accountsArchive);
+  saveBackupLeaveArchive(current.leaveArchive);
+  saveBackupCustodyArchive(current.custodyArchive || []);
+  saveBackupDeletedArchive(current.deletedArchive || []);
+
   try {
     localStorage.setItem(INIT_KEY, '1');
     try {
@@ -1759,23 +1777,29 @@ function persistStoreToStorage(current: AppState, history: UndoEntry[]) {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
       } catch {
-        // Fallback if localStorage quota is tight with multiple large images
-        localStorage.setItem(
-          STORAGE_KEY,
-          JSON.stringify({ ...compact, templateHistory: [] })
-        );
+        try {
+          localStorage.setItem(
+            STORAGE_KEY,
+            JSON.stringify({ ...compact, templateHistory: [] })
+          );
+        } catch {
+          // Last-resort localStorage fallback keeping archives & rooms while IndexedDB holds large images
+          localStorage.setItem(
+            STORAGE_KEY,
+            JSON.stringify({ ...compact, templateHistory: [], templateImages: {} })
+          );
+        }
       }
     }
     try {
       localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, MAX_HISTORY)));
     } catch {
-      localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, 5)));
+      try {
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, 5)));
+      } catch {
+        // ignore tight history quota
+      }
     }
-    saveBackupArchive(current.managerArchive);
-    saveBackupAccountsArchive(current.accountsArchive);
-    saveBackupLeaveArchive(current.leaveArchive);
-    saveBackupCustodyArchive(current.custodyArchive || []);
-    saveBackupDeletedArchive(current.deletedArchive || []);
   } catch (err) {
     console.error('Failed to persist state:', err);
   }
@@ -1929,6 +1953,87 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
   const syncTimerRef = useRef<number | null>(null);
   const serverSyncSupportedRef = useRef(true);
 
+  // Hydrate durable IndexedDB archives & state on mount (protects against cache clears/quota/updates)
+  useEffect(() => {
+    let cancelled = false;
+    void loadDurableSnapshot().then((snapshot) => {
+      if (cancelled) return;
+      if (snapshot.deletedManagerRecords.length > 0) {
+        setDeletedManagerRecords((prev) => {
+          const byId = new Map<string, ManagerSavedRecord>();
+          for (const rec of [...snapshot.deletedManagerRecords, ...prev]) {
+            byId.set(rec.id, rec);
+          }
+          const merged = Array.from(byId.values())
+            .sort((a, b) => (b.deletedAt || b.savedAt) - (a.deletedAt || a.savedAt))
+            .slice(0, 200);
+          return merged.length > prev.length ? merged : prev;
+        });
+      }
+
+      const idbState = snapshot.appState;
+      if (!idbState) return;
+
+      setStore((prev) => {
+        const cur = prev.current;
+        const mergedManager = mergeManagerArchives(idbState.managerArchive, cur.managerArchive);
+        const mergedAccounts = mergeAccountsArchives(
+          idbState.accountsArchive,
+          cur.accountsArchive
+        );
+        const mergedLeave = mergeLeaveArchives(idbState.leaveArchive, cur.leaveArchive);
+        const mergedCustody = mergeCustodyArchives(idbState.custodyArchive, cur.custodyArchive);
+        const mergedDeleted = mergeDeletedArchives(idbState.deletedArchive, cur.deletedArchive);
+
+        const archiveChanged =
+          mergedManager.length !== cur.managerArchive.length ||
+          mergedAccounts.length !== cur.accountsArchive.length ||
+          mergedLeave.length !== cur.leaveArchive.length ||
+          mergedCustody.length !== (cur.custodyArchive || []).length ||
+          mergedDeleted.length !== (cur.deletedArchive || []).length;
+
+        const mergedTemplateImages = {
+          ...normalizeTemplateImages(idbState.templateImages),
+          ...normalizeTemplateImages(cur.templateImages),
+        };
+        const templatesChanged =
+          Object.keys(mergedTemplateImages).length > Object.keys(cur.templateImages || {}).length;
+
+        if (!archiveChanged && !templatesChanged) {
+          return prev;
+        }
+
+        const nextCurrent: AppState = {
+          ...cur,
+          managerArchive: mergedManager,
+          accountsArchive: mergedAccounts,
+          leaveArchive: mergedLeave,
+          custodyArchive: mergedCustody,
+          deletedArchive: mergedDeleted,
+          templateImages: mergedTemplateImages,
+          templateHistory:
+            (cur.templateHistory || []).length > 0
+              ? cur.templateHistory
+              : normalizeTemplateHistory(idbState.templateHistory),
+        };
+        isRemoteApplyRef.current = true;
+        return {
+          ...prev,
+          current: nextCurrent,
+        };
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (sessionToken) {
+      serverSyncSupportedRef.current = true;
+    }
+  }, [sessionToken]);
+
   const pushWorkspaceToServer = useCallback(
     async (nextState: AppState, nextHistory: UndoEntry[]) => {
       if (!isAuthenticated || isGuest || !serverSyncSupportedRef.current) return;
@@ -1979,6 +2084,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
           return;
         }
         if (res.status === 401) {
+          serverSyncSupportedRef.current = false;
           onServerAuthRequired?.();
           markDirtySync(true);
           return;
@@ -2214,6 +2320,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
           return false;
         }
         if (res.status === 401) {
+          serverSyncSupportedRef.current = false;
           onServerAuthRequired?.();
           return false;
         }
@@ -3270,6 +3377,35 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
           purchaseOrder: {
             ...currentPo,
             rows: [...currentPo.rows, createEmptyPurchaseRow()],
+          },
+        },
+      };
+    });
+  }, []);
+
+  const removePurchaseOrderRow = useCallback(() => {
+    setStore((prev) => {
+      const currentPo = normalizePurchaseOrder(prev.current.purchaseOrder);
+      if (currentPo.rows.length <= 1) return prev;
+      const removedRow = currentPo.rows[currentPo.rows.length - 1];
+      const rowHasContent = Boolean(
+        removedRow &&
+          (removedRow.supplyOrderNo.trim() ||
+            removedRow.supplierName.trim() ||
+            removedRow.unitPrice.trim() ||
+            removedRow.quantity.trim() ||
+            removedRow.unit.trim() ||
+            removedRow.itemName.trim())
+      );
+      return {
+        history: rowHasContent
+          ? pushUndo(prev.history, 'مسح صف من طلب الشراء', prev.current)
+          : prev.history,
+        current: {
+          ...prev.current,
+          purchaseOrder: {
+            ...currentPo,
+            rows: currentPo.rows.slice(0, -1),
           },
         },
       };
@@ -4889,6 +5025,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
     updatePurchaseOrder,
     updatePurchaseOrderRow,
     addPurchaseOrderRow,
+    removePurchaseOrderRow,
     clearPurchaseOrder,
     updateWorkCommencement,
     clearWorkCommencement,

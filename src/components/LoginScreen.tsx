@@ -21,9 +21,10 @@ interface LoginScreenProps {
     rememberMe: boolean
   ) => Promise<{ ok: boolean; error?: string }>;
   onGuestLogin: () => void;
+  updateNotice?: boolean;
 }
 
-export function LoginScreen({ onLogin, onGuestLogin }: LoginScreenProps) {
+export function LoginScreen({ onLogin, onGuestLogin, updateNotice }: LoginScreenProps) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -120,9 +121,19 @@ export function LoginScreen({ onLogin, onGuestLogin }: LoginScreenProps) {
           <h1 className="text-3xl font-bold text-[#49B3A7] tracking-tight text-center">
             فندق سبال بلس
           </h1>
-          <p className="text-sm text-slate-300 mt-1.5 mb-8 text-center">
+          <p className="text-sm text-slate-300 mt-1.5 mb-6 text-center">
             إدارة وتوزيع الغرف
           </p>
+
+          {updateNotice && (
+            <div
+              role="status"
+              className="w-full mb-5 p-3 rounded-xl bg-teal-500/15 border border-teal-400/40 text-xs font-bold text-teal-200 text-center leading-relaxed"
+            >
+              تم تحديث التطبيق إلى نسخة جديدة — يرجى تسجيل الدخول مرة أخرى لإضافة التحديث (جميع
+              الأرشيفات والبيانات محفوظة).
+            </div>
+          )}
 
           {/* Login Form */}
           <form onSubmit={handleSubmit} className="w-full space-y-4">

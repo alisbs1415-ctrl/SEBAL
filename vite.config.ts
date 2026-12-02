@@ -6,7 +6,11 @@ import {VitePWA} from 'vite-plugin-pwa';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const buildId = String(Date.now());
   return {
+    define: {
+      __APP_BUILD_ID__: JSON.stringify(buildId),
+    },
     plugins: [
       react(),
       tailwindcss(),
