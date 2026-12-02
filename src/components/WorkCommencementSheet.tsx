@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Archive, Printer, Save, Trash2 } from 'lucide-react';
+import { Archive, Calendar, Printer, Save, Trash2 } from 'lucide-react';
 import type { WorkCommencementData } from '../types/hotel';
-import { PURCHASE_LOGO_URL, normalizeDigits } from '../utils/roomHelpers';
+import { PURCHASE_LOGO_URL, getTodayFormDate, normalizeDigits } from '../utils/roomHelpers';
+import { useAutoTodayDate } from '../hooks/useAutoTodayDate';
 
 interface WorkCommencementSheetProps {
   data: WorkCommencementData;
@@ -27,6 +28,7 @@ export function WorkCommencementSheet({
   onSaveArchive,
   onOpenArchive,
 }: WorkCommencementSheetProps) {
+  const todayAutoDate = useAutoTodayDate(getTodayFormDate);
   const [logoError, setLogoError] = useState(false);
 
   const hasAnyContent = Boolean(
@@ -79,20 +81,29 @@ export function WorkCommencementSheet({
               className="flex-1 min-w-[220px] bg-transparent text-right text-base sm:text-lg font-extrabold text-white underline underline-offset-8 decoration-[#4BB5A9] focus:outline-none focus:bg-white/5 rounded px-2 py-1"
             />
 
-            <div className="shrink-0 rounded-xl bg-white px-3 py-1.5 shadow-sm border border-white/20">
-              {!logoError ? (
-                <img
-                  src={PURCHASE_LOGO_URL}
-                  alt="شعار فندق سبال بلس"
-                  referrerPolicy="no-referrer"
-                  onError={() => setLogoError(true)}
-                  className="h-12 sm:h-14 w-auto object-contain"
-                />
-              ) : (
-                <span className="text-sm font-extrabold tracking-widest text-amber-800">
-                  SEBAL
+            <div className="shrink-0 flex flex-col items-end gap-1.5">
+              <div className="rounded-xl bg-white px-3 py-1.5 shadow-sm border border-white/20">
+                {!logoError ? (
+                  <img
+                    src={PURCHASE_LOGO_URL}
+                    alt="شعار فندق سبال بلس"
+                    referrerPolicy="no-referrer"
+                    onError={() => setLogoError(true)}
+                    className="h-12 sm:h-14 w-auto object-contain"
+                  />
+                ) : (
+                  <span className="text-sm font-extrabold tracking-widest text-amber-800">
+                    SEBAL
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-300">
+                <Calendar className="w-3.5 h-3.5 text-[#4BB5A9]" />
+                <span>التاريخ:</span>
+                <span dir="ltr" className="font-mono-num text-[#4BB5A9]">
+                  {todayAutoDate}
                 </span>
-              )}
+              </div>
             </div>
           </div>
 
@@ -575,7 +586,15 @@ export function WorkCommencementSheet({
   );
 }
 
-export function WorkCommencementPrintSheet({ data }: { data: WorkCommencementData }) {
+export function WorkCommencementPrintSheet({
+  data,
+  displayDate,
+}: {
+  data: WorkCommencementData;
+  displayDate?: string;
+}) {
+  const todayAutoDate = useAutoTodayDate(getTodayFormDate);
+  const topDate = displayDate || todayAutoDate;
   const noteLines = data.hrNotes.trim()
     ? data.hrNotes.split(/\r?\n/)
     : [];
@@ -583,18 +602,23 @@ export function WorkCommencementPrintSheet({ data }: { data: WorkCommencementDat
 
   return (
     <div dir="rtl" className="w-full bg-white text-black p-4 text-xs leading-relaxed">
-      {/* Top Logo + Organization Name */}
-      <div className="flex flex-col items-center mb-2">
+      {/* Top Logo + Auto Date + Organization Name */}
+      <div className="flex items-start justify-between gap-4 mb-2">
+        <div className="text-right text-base font-extrabold underline underline-offset-4 pt-2">
+          {data.organizationName || 'مؤسسة طارق مرزوق المطرفي'}
+        </div>
         <img
           src={PURCHASE_LOGO_URL}
           alt="شعار فندق سبال بلس"
           referrerPolicy="no-referrer"
-          className="h-14 w-auto object-contain mb-1"
+          className="h-14 w-auto object-contain"
         />
-      </div>
-
-      <div className="text-right text-base font-extrabold underline underline-offset-4 mb-1">
-        {data.organizationName || 'مؤسسة طارق مرزوق المطرفي'}
+        <div className="text-left text-xs font-bold pt-2 min-w-[100px]">
+          <span>التاريخ: </span>
+          <span dir="ltr" className="font-mono-num">
+            {topDate}
+          </span>
+        </div>
       </div>
 
       <div className="text-center text-sm font-bold mb-2">بسم الله الرحمن الرحيم</div>

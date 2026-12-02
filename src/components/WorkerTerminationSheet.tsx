@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Archive, Printer, Save, Trash2 } from 'lucide-react';
+import { Archive, Calendar, Printer, Save, Trash2 } from 'lucide-react';
 import type { WorkerTerminationData } from '../types/hotel';
-import { ESTABLISHMENT_LOGO_URL, normalizeDigits } from '../utils/roomHelpers';
+import { ESTABLISHMENT_LOGO_URL, getTodayFormDate, normalizeDigits } from '../utils/roomHelpers';
+import { useAutoTodayDate } from '../hooks/useAutoTodayDate';
 
 interface WorkerTerminationSheetProps {
   data: WorkerTerminationData;
@@ -24,6 +25,7 @@ export function WorkerTerminationSheet({
   onSaveArchive,
   onOpenArchive,
 }: WorkerTerminationSheetProps) {
+  const todayAutoDate = useAutoTodayDate(getTodayFormDate);
   const [logoError, setLogoError] = useState(false);
 
   const hasAnyContent = Boolean(
@@ -55,9 +57,10 @@ export function WorkerTerminationSheet({
         dir="rtl"
         className="rounded-2xl overflow-hidden border border-white/15 bg-[#141918] p-5 sm:p-8 space-y-7"
       >
-        {/* Top Centered Establishment Logo */}
-        <div className="flex justify-center">
-          <div className="rounded-xl bg-white px-3 py-1.5 shadow-sm border border-white/20">
+        {/* Top Centered Establishment Logo + Auto Date */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="w-28 hidden sm:block" />
+          <div className="rounded-xl bg-white px-3 py-1.5 shadow-sm border border-white/20 mx-auto sm:mx-0">
             {!logoError ? (
               <img
                 src={ESTABLISHMENT_LOGO_URL}
@@ -71,6 +74,13 @@ export function WorkerTerminationSheet({
                 مؤسسة طارق المطرفي
               </span>
             )}
+          </div>
+          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-300 w-full sm:w-28 justify-center sm:justify-end">
+            <Calendar className="w-3.5 h-3.5 text-[#4BB5A9]" />
+            <span>التاريخ:</span>
+            <span dir="ltr" className="font-mono-num text-[#4BB5A9]">
+              {todayAutoDate}
+            </span>
           </div>
         </div>
 
@@ -264,20 +274,38 @@ export function WorkerTerminationSheet({
 /**
  * Clean A4 printable replica matching the Worker Termination Notice reference image.
  */
-export function WorkerTerminationPrintSheet({ data }: { data: WorkerTerminationData }) {
+export function WorkerTerminationPrintSheet({
+  data,
+  displayDate,
+}: {
+  data: WorkerTerminationData;
+  displayDate?: string;
+}) {
+  const todayAutoDate = useAutoTodayDate(getTodayFormDate);
+  const topDate = displayDate || todayAutoDate;
+
   return (
     <div
       dir="rtl"
       className="w-full max-w-[780px] mx-auto bg-white text-black px-8 py-8 font-sans leading-relaxed"
     >
-      {/* Top Centered Establishment Logo */}
-      <div className="flex justify-center mb-8">
-        <img
-          src={ESTABLISHMENT_LOGO_URL}
-          alt="شعار مؤسسة طارق المطرفي"
-          referrerPolicy="no-referrer"
-          className="h-16 w-auto object-contain"
-        />
+      {/* Top Row: Centered Establishment Logo + Left Auto Date */}
+      <div className="grid grid-cols-3 items-start gap-4 mb-8">
+        <div />
+        <div className="flex justify-center">
+          <img
+            src={ESTABLISHMENT_LOGO_URL}
+            alt="شعار مؤسسة طارق المطرفي"
+            referrerPolicy="no-referrer"
+            className="h-16 w-auto object-contain"
+          />
+        </div>
+        <div className="text-left text-xs font-bold pt-2">
+          <span>التاريخ: </span>
+          <span dir="ltr" className="font-mono-num">
+            {topDate}
+          </span>
+        </div>
       </div>
 
       {/* Centered Underlined Title */}

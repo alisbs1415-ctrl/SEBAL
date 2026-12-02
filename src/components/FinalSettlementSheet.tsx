@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { Archive, Printer, Save, Trash2 } from 'lucide-react';
+import { Archive, Calendar, Printer, Save, Trash2 } from 'lucide-react';
 import type { FinalSettlementData } from '../types/hotel';
 import {
   ESTABLISHMENT_LOGO_URL,
   SEBAL_LOGO_URL,
+  getTodayFormDate,
   normalizeDigits,
 } from '../utils/roomHelpers';
+import { useAutoTodayDate } from '../hooks/useAutoTodayDate';
 
 interface FinalSettlementSheetProps {
   data: FinalSettlementData;
@@ -28,6 +30,7 @@ export function FinalSettlementSheet({
   onSaveArchive,
   onOpenArchive,
 }: FinalSettlementSheetProps) {
+  const todayAutoDate = useAutoTodayDate(getTodayFormDate);
   const [estLogoError, setEstLogoError] = useState(false);
   const [sebalLogoError, setSebalLogoError] = useState(false);
 
@@ -81,10 +84,17 @@ export function FinalSettlementSheet({
             </div>
           </div>
 
-          <div className="text-center">
+          <div className="text-center space-y-1.5">
             <h2 className="inline-block text-base sm:text-xl font-extrabold text-white underline underline-offset-8 decoration-[#4BB5A9]">
               إقرار مخالصة نهائية وإستلام مستحقات
             </h2>
+            <div className="flex items-center justify-center gap-1.5 text-xs font-bold text-slate-300 pt-1">
+              <Calendar className="w-3.5 h-3.5 text-[#4BB5A9]" />
+              <span>التاريخ:</span>
+              <span dir="ltr" className="font-mono-num text-[#4BB5A9]">
+                {todayAutoDate}
+              </span>
+            </div>
           </div>
 
           <div className="flex justify-center sm:justify-end">
@@ -340,7 +350,15 @@ export function FinalSettlementSheet({
 /**
  * Clean A4 Black & White printable replica matching the uploaded Final Settlement image.
  */
-export function FinalSettlementPrintSheet({ data }: { data: FinalSettlementData }) {
+export function FinalSettlementPrintSheet({
+  data,
+  displayDate,
+}: {
+  data: FinalSettlementData;
+  displayDate?: string;
+}) {
+  const todayAutoDate = useAutoTodayDate(getTodayFormDate);
+  const topDate = displayDate || todayAutoDate;
   const dayDisplay = data.endDay.trim() || '....';
   const monthDisplay = data.endMonth.trim() || '....';
   const yearDisplay = data.endYear.trim() || '........';
@@ -350,7 +368,7 @@ export function FinalSettlementPrintSheet({ data }: { data: FinalSettlementData 
       dir="rtl"
       className="w-full max-w-[800px] mx-auto bg-white text-black p-8 font-sans leading-relaxed"
     >
-      {/* Top Row: Establishment Logo (Right) + Title (Center) + Fixed Hotel Logo (Left) */}
+      {/* Top Row: Establishment Logo (Right) + Title & Date (Center) + Fixed Hotel Logo (Left) */}
       <div className="grid grid-cols-3 items-center gap-4 mb-10">
         <div className="flex justify-start">
           <img
@@ -361,10 +379,16 @@ export function FinalSettlementPrintSheet({ data }: { data: FinalSettlementData 
           />
         </div>
 
-        <div className="text-center">
+        <div className="text-center space-y-1.5">
           <h1 className="inline-block text-lg font-extrabold underline underline-offset-4 whitespace-nowrap">
             إقرار مخالصة نهائية وإستلام مستحقات
           </h1>
+          <div className="text-xs font-bold">
+            <span>التاريخ: </span>
+            <span dir="ltr" className="font-mono-num">
+              {topDate}
+            </span>
+          </div>
         </div>
 
         <div className="flex justify-end">

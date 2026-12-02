@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Archive, Printer, Save, Trash2 } from 'lucide-react';
 import type { LeaveRequestData, LeaveType } from '../types/hotel';
 import { SEBAL_LOGO_URL, getTodayLeaveDate, normalizeDigits } from '../utils/roomHelpers';
+import { useAutoTodayDate } from '../hooks/useAutoTodayDate';
 
 interface LeaveRequestSheetProps {
   leaveRequest: LeaveRequestData;
@@ -25,29 +26,6 @@ const MAIN_LEAVE_OPTIONS: ReadonlyArray<{
   { key: 'unpaid', ar: 'بدون راتب', en: 'Without pay' },
 ];
 
-function useTodayLeaveDateString(): string {
-  const [today, setToday] = useState(() => getTodayLeaveDate());
-
-  useEffect(() => {
-    const refresh = () => {
-      const next = getTodayLeaveDate();
-      setToday((prev) => (prev === next ? prev : next));
-    };
-
-    refresh();
-    const intervalId = window.setInterval(refresh, 30_000);
-    window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      window.clearInterval(intervalId);
-      window.removeEventListener('focus', refresh);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, []);
-
-  return today;
-}
-
 export function LeaveRequestSheet({
   leaveRequest,
   isGuest,
@@ -58,7 +36,7 @@ export function LeaveRequestSheet({
   onSaveArchive,
   onOpenArchive,
 }: LeaveRequestSheetProps) {
-  const todayAutoDate = useTodayLeaveDateString();
+  const todayAutoDate = useAutoTodayDate(getTodayLeaveDate);
   const [logoError, setLogoError] = useState(false);
   const displayTopDate = leaveRequest.requestDate.trim() || todayAutoDate;
 
@@ -598,9 +576,15 @@ export function LeaveRequestSheet({
 /**
  * Clean black-and-white A4 printable Leave Request replica matching the reference document image.
  */
-export function LeaveRequestPrintSheet({ leaveRequest }: { leaveRequest: LeaveRequestData }) {
-  const todayAutoDate = useTodayLeaveDateString();
-  const topDate = leaveRequest.requestDate.trim() || todayAutoDate;
+export function LeaveRequestPrintSheet({
+  leaveRequest,
+  displayDate,
+}: {
+  leaveRequest: LeaveRequestData;
+  displayDate?: string;
+}) {
+  const todayAutoDate = useAutoTodayDate(getTodayLeaveDate);
+  const topDate = leaveRequest.requestDate.trim() || displayDate || todayAutoDate;
 
   const opinionLines = leaveRequest.managerOpinion.trim()
     ? leaveRequest.managerOpinion.split(/\r?\n/).slice(0, 4)

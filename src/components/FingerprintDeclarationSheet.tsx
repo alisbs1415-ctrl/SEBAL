@@ -1,6 +1,7 @@
-import { Archive, Printer, Save, Trash2 } from 'lucide-react';
+import { Archive, Calendar, Printer, Save, Trash2 } from 'lucide-react';
 import type { FingerprintDeclarationData } from '../types/hotel';
-import { normalizeDigits } from '../utils/roomHelpers';
+import { getTodayFormDate, normalizeDigits } from '../utils/roomHelpers';
+import { useAutoTodayDate } from '../hooks/useAutoTodayDate';
 
 interface FingerprintDeclarationSheetProps {
   data: FingerprintDeclarationData;
@@ -23,6 +24,7 @@ export function FingerprintDeclarationSheet({
   onSaveArchive,
   onOpenArchive,
 }: FingerprintDeclarationSheetProps) {
+  const todayAutoDate = useAutoTodayDate(getTodayFormDate);
   const hasAnyContent = Boolean(
     data.employeeName.trim() ||
       data.civilRegistry.trim() ||
@@ -61,10 +63,20 @@ export function FingerprintDeclarationSheet({
         dir="rtl"
         className="rounded-2xl overflow-hidden border border-white/15 bg-[#141918] p-3 sm:p-6 space-y-4"
       >
-        {/* Centered Title */}
-        <h2 className="text-center text-base sm:text-xl font-extrabold text-white pt-1">
-          نموذج إقرار إضافة بصمة
-        </h2>
+        {/* Centered Title + Auto Date */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="w-28 hidden sm:block" />
+          <h2 className="text-center text-base sm:text-xl font-extrabold text-white mx-auto sm:mx-0">
+            نموذج إقرار إضافة بصمة
+          </h2>
+          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-300 w-full sm:w-28 justify-center sm:justify-end">
+            <Calendar className="w-3.5 h-3.5 text-[#4BB5A9]" />
+            <span>التاريخ:</span>
+            <span dir="ltr" className="font-mono-num text-[#4BB5A9]">
+              {todayAutoDate}
+            </span>
+          </div>
+        </div>
 
         <div className="overflow-x-auto">
           <table className="w-full min-w-[660px] border-collapse border border-slate-500/80 text-xs sm:text-sm text-white">
@@ -543,16 +555,32 @@ export function FingerprintDeclarationSheet({
  */
 export function FingerprintDeclarationPrintSheet({
   data,
+  displayDate,
 }: {
   data: FingerprintDeclarationData;
+  displayDate?: string;
 }) {
+  const todayAutoDate = useAutoTodayDate(getTodayFormDate);
+  const topDate = displayDate || todayAutoDate;
+
   return (
     <div
       dir="rtl"
       className="w-full max-w-[780px] mx-auto bg-white text-black px-5 py-6 font-sans"
     >
-      {/* Centered Title */}
-      <h1 className="text-center text-xl font-extrabold mb-5">نموذج إقرار إضافة بصمة</h1>
+      {/* Centered Title + Left Auto Date */}
+      <div className="grid grid-cols-3 items-center gap-2 mb-5">
+        <div />
+        <h1 className="text-center text-xl font-extrabold whitespace-nowrap">
+          نموذج إقرار إضافة بصمة
+        </h1>
+        <div className="text-left text-xs font-bold">
+          <span>التاريخ: </span>
+          <span dir="ltr" className="font-mono-num">
+            {topDate}
+          </span>
+        </div>
+      </div>
 
       <table className="w-full border-collapse border border-black text-xs leading-relaxed">
         <colgroup>

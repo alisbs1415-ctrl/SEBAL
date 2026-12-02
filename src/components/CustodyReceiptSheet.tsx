@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Archive, Minus, Plus, Printer, Save, Trash2 } from 'lucide-react';
+import { Archive, Calendar, Minus, Plus, Printer, Save, Trash2 } from 'lucide-react';
 import type { CustodyReceiptData, CustodyReceiptRow } from '../types/hotel';
-import { SEBAL_LOGO_URL, normalizeDigits } from '../utils/roomHelpers';
+import { SEBAL_LOGO_URL, getTodayFormDate, normalizeDigits } from '../utils/roomHelpers';
+import { useAutoTodayDate } from '../hooks/useAutoTodayDate';
 
 interface CustodyReceiptSheetProps {
   data: CustodyReceiptData;
@@ -30,6 +31,7 @@ export function CustodyReceiptSheet({
   onSaveArchive,
   onOpenArchive,
 }: CustodyReceiptSheetProps) {
+  const todayAutoDate = useAutoTodayDate(getTodayFormDate);
   const [logoError, setLogoError] = useState(false);
 
   const hasAnyContent = Boolean(
@@ -106,18 +108,27 @@ export function CustodyReceiptSheet({
             />
           </div>
 
-          <div className="shrink-0 rounded-xl bg-white px-3 py-1.5 shadow-sm border border-white/20">
-            {!logoError ? (
-              <img
-                src={SEBAL_LOGO_URL}
-                alt="شعار فندق سبال بلس"
-                referrerPolicy="no-referrer"
-                onError={() => setLogoError(true)}
-                className="h-14 sm:h-16 w-auto object-contain"
-              />
-            ) : (
-              <span className="text-sm font-extrabold tracking-widest text-amber-800">SEBAL</span>
-            )}
+          <div className="shrink-0 flex flex-col items-end gap-2">
+            <div className="rounded-xl bg-white px-3 py-1.5 shadow-sm border border-white/20">
+              {!logoError ? (
+                <img
+                  src={SEBAL_LOGO_URL}
+                  alt="شعار فندق سبال بلس"
+                  referrerPolicy="no-referrer"
+                  onError={() => setLogoError(true)}
+                  className="h-14 sm:h-16 w-auto object-contain"
+                />
+              ) : (
+                <span className="text-sm font-extrabold tracking-widest text-amber-800">SEBAL</span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-300">
+              <Calendar className="w-3.5 h-3.5 text-[#4BB5A9]" />
+              <span>التاريخ:</span>
+              <span dir="ltr" className="font-mono-num font-bold text-[#4BB5A9]">
+                {todayAutoDate}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -405,11 +416,20 @@ export function CustodyReceiptSheet({
 /**
  * Clean A4 black-and-white printable Custody Receipt replica matching reference image + Sebal Plus logo.
  */
-export function CustodyReceiptPrintSheet({ data }: { data: CustodyReceiptData }) {
+export function CustodyReceiptPrintSheet({
+  data,
+  displayDate,
+}: {
+  data: CustodyReceiptData;
+  displayDate?: string;
+}) {
+  const todayAutoDate = useAutoTodayDate(getTodayFormDate);
+  const topDate = displayDate || todayAutoDate;
+
   return (
     <div dir="rtl" className="w-full max-w-[800px] mx-auto bg-white text-black p-6 font-sans">
-      {/* Header: Organization/Hotel Right + Sebal Plus Logo Left */}
-      <div className="flex items-start justify-between gap-4 mb-8">
+      {/* Header: Organization/Hotel Right + Sebal Plus Logo & Date Left */}
+      <div className="flex items-start justify-between gap-4 mb-6">
         <div className="text-right space-y-1 text-sm font-extrabold leading-snug">
           <div>{data.organizationAr || 'مؤسسة طارق المطرفي'}</div>
           <div dir="ltr" className="text-right text-xs font-bold">
@@ -421,13 +441,19 @@ export function CustodyReceiptPrintSheet({ data }: { data: CustodyReceiptData })
           </div>
         </div>
 
-        <div className="shrink-0">
+        <div className="shrink-0 flex flex-col items-end gap-2">
           <img
             src={SEBAL_LOGO_URL}
             alt="شعار فندق سبال بلس"
             referrerPolicy="no-referrer"
             className="h-16 w-auto object-contain"
           />
+          <div className="text-xs font-bold">
+            <span>التاريخ: </span>
+            <span dir="ltr" className="font-mono-num">
+              {topDate}
+            </span>
+          </div>
         </div>
       </div>
 

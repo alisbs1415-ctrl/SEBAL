@@ -4,8 +4,10 @@ import type { DisbursementApprovalData, DisbursementPaymentMethod } from '../typ
 import {
   ESTABLISHMENT_LOGO_URL,
   SEBAL_LOGO_URL,
+  getTodayDisbursementDate,
   normalizeDigits,
 } from '../utils/roomHelpers';
+import { useAutoTodayDate } from '../hooks/useAutoTodayDate';
 
 interface DisbursementApprovalSheetProps {
   data: DisbursementApprovalData;
@@ -28,6 +30,8 @@ export function DisbursementApprovalSheet({
   onSaveArchive,
   onOpenArchive,
 }: DisbursementApprovalSheetProps) {
+  const todayAutoDate = useAutoTodayDate(getTodayDisbursementDate);
+  const displayIssueDate = data.issueDate.trim() || todayAutoDate;
   const [estLogoError, setEstLogoError] = useState(false);
   const [sebalLogoError, setSebalLogoError] = useState(false);
 
@@ -124,9 +128,9 @@ export function DisbursementApprovalSheet({
               type="text"
               dir="ltr"
               readOnly={isGuest}
-              value={data.issueDate}
+              value={displayIssueDate}
               onChange={(e) => onUpdate({ issueDate: normalizeDigits(e.target.value) })}
-              placeholder="2026/01/16"
+              placeholder={todayAutoDate}
               aria-label="تحريراً في"
               className="w-32 h-8 px-2 bg-transparent border-b border-dashed border-white/30 text-center font-mono-num font-bold text-[#4BB5A9] placeholder:text-slate-600 focus:outline-none focus:border-[#4BB5A9]"
             />
@@ -385,7 +389,15 @@ export function DisbursementApprovalSheet({
 /**
  * Clean A4 printable replica matching the Disbursement Approval Form image.
  */
-export function DisbursementApprovalPrintSheet({ data }: { data: DisbursementApprovalData }) {
+export function DisbursementApprovalPrintSheet({
+  data,
+  displayDate,
+}: {
+  data: DisbursementApprovalData;
+  displayDate?: string;
+}) {
+  const todayAutoDate = useAutoTodayDate(getTodayDisbursementDate);
+  const topIssueDate = data.issueDate.trim() || displayDate || todayAutoDate;
   const opinionLines = data.managementOpinion.trim();
 
   return (
@@ -421,7 +433,7 @@ export function DisbursementApprovalPrintSheet({ data }: { data: DisbursementApp
         <div>
           <span>تحريراً في: </span>
           <span dir="ltr" className="font-mono-num font-bold">
-            {data.issueDate || '\u00A0'}
+            {topIssueDate}
           </span>
         </div>
       </div>

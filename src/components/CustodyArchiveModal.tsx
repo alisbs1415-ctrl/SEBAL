@@ -251,7 +251,10 @@ export function CustodyArchiveModal({
                 onPrintRecord(target);
               }}
             >
-              <CustodyReceiptPrintSheet data={previewRecord.custodyReceipt} />
+              <CustodyReceiptPrintSheet
+                data={previewRecord.custodyReceipt}
+                displayDate={previewRecord.savedDateStr}
+              />
             </ArchiveDocumentImagePreview>
           ) : (
             <>

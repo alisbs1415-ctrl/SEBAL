@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Archive, Printer, Save, Trash2 } from 'lucide-react';
+import { Archive, Calendar, Printer, Save, Trash2 } from 'lucide-react';
 import type { WorkCompletionData } from '../types/hotel';
-import { SEBAL_LOGO_URL, normalizeDigits } from '../utils/roomHelpers';
+import { SEBAL_LOGO_URL, getTodayFormDate, normalizeDigits } from '../utils/roomHelpers';
+import { useAutoTodayDate } from '../hooks/useAutoTodayDate';
 
 interface WorkCompletionSheetProps {
   data: WorkCompletionData;
@@ -24,6 +25,7 @@ export function WorkCompletionSheet({
   onSaveArchive,
   onOpenArchive,
 }: WorkCompletionSheetProps) {
+  const todayAutoDate = useAutoTodayDate(getTodayFormDate);
   const [logoError, setLogoError] = useState(false);
 
   const hasAnyContent = Boolean(
@@ -63,7 +65,7 @@ export function WorkCompletionSheet({
         dir="rtl"
         className="rounded-2xl overflow-hidden border border-white/15 bg-[#141918] p-4 sm:p-6 space-y-5"
       >
-        {/* Top Header: Underlined Title + Approved Sebal Plus Logo */}
+        {/* Top Header: Underlined Title + Approved Sebal Plus Logo + Auto Today Date */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
           <div className="flex-1 min-w-[180px] text-center sm:text-right">
             <h2 className="inline-block text-xl sm:text-2xl font-extrabold text-white underline underline-offset-8 decoration-[#4BB5A9]">
@@ -71,18 +73,27 @@ export function WorkCompletionSheet({
             </h2>
           </div>
 
-          <div className="shrink-0 rounded-xl bg-white px-2.5 py-1.5 shadow-sm border border-white/20">
-            {!logoError ? (
-              <img
-                src={SEBAL_LOGO_URL}
-                alt="شعار فندق سبال بلس"
-                referrerPolicy="no-referrer"
-                onError={() => setLogoError(true)}
-                className="h-12 sm:h-14 w-auto object-contain"
-              />
-            ) : (
-              <span className="text-sm font-extrabold tracking-widest text-amber-800">SEBAL</span>
-            )}
+          <div className="shrink-0 flex flex-col items-end gap-1.5">
+            <div className="rounded-xl bg-white px-2.5 py-1.5 shadow-sm border border-white/20">
+              {!logoError ? (
+                <img
+                  src={SEBAL_LOGO_URL}
+                  alt="شعار فندق سبال بلس"
+                  referrerPolicy="no-referrer"
+                  onError={() => setLogoError(true)}
+                  className="h-12 sm:h-14 w-auto object-contain"
+                />
+              ) : (
+                <span className="text-sm font-extrabold tracking-widest text-amber-800">SEBAL</span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-300">
+              <Calendar className="w-3.5 h-3.5 text-[#4BB5A9]" />
+              <span>التاريخ:</span>
+              <span dir="ltr" className="font-mono-num text-[#4BB5A9]">
+                {todayAutoDate}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -438,7 +449,15 @@ export function WorkCompletionSheet({
 /**
  * Clean A4 printable replica matching the Work Completion Form reference image.
  */
-export function WorkCompletionPrintSheet({ data }: { data: WorkCompletionData }) {
+export function WorkCompletionPrintSheet({
+  data,
+  displayDate,
+}: {
+  data: WorkCompletionData;
+  displayDate?: string;
+}) {
+  const todayAutoDate = useAutoTodayDate(getTodayFormDate);
+  const topDate = displayDate || todayAutoDate;
   const descLines = data.issueAndRepairDesc.trim()
     ? data.issueAndRepairDesc.split(/\r?\n/)
     : [];
@@ -451,9 +470,14 @@ export function WorkCompletionPrintSheet({ data }: { data: WorkCompletionData })
       dir="rtl"
       className="w-full max-w-[800px] mx-auto bg-white text-black p-4 border-2 border-black font-sans"
     >
-      {/* Top Row: Underlined Title + Approved Sebal Plus Logo */}
+      {/* Top Row: Auto Date + Underlined Title + Approved Sebal Plus Logo */}
       <div className="flex items-start justify-between gap-4 mb-3">
-        <div className="w-16 shrink-0" />
+        <div className="pt-2 text-xs font-bold min-w-[110px]">
+          <span>التاريخ: </span>
+          <span dir="ltr" className="font-mono-num">
+            {topDate}
+          </span>
+        </div>
 
         <div className="pt-3 text-center flex-1">
           <h1 className="inline-block text-2xl font-extrabold underline underline-offset-4">

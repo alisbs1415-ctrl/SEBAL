@@ -140,8 +140,8 @@ export function useAccountsTotals(accounts: AccountsSheetData) {
         ((accounts.sebalPlus || 0) + (accounts.sebalAlmasy || 0) + (accounts.sebal || 0)) * 100
       ) / 100;
 
-    // مجموع الخزنة = مجموع الريال + مجموع الدولار (بالريال)
-    const vaultCashTotal = Math.round((riyalTotal + dollarInSar) * 100) / 100;
+    // مجموع الخزنة = سبال بلس + الدولار (بالريال)
+    const vaultCashTotal = Math.round(((accounts.sebalPlus || 0) + dollarInSar) * 100) / 100;
 
     return {
       riyalTotal,
@@ -578,7 +578,7 @@ export function AccountsSheet({
     // 0 -> سبال (idx 2 of editableLeftFields)
     // 1 -> التأمين (idx 3 of editableLeftFields)
     // 2 -> مجموع الحساب (تلقائي: سبال بلس + سبال الماسي + سبال)
-    // 3 -> مجموع الخزنة (تلقائي: مجموع الريال + مجموع الدولار)
+    // 3 -> مجموع الخزنة (تلقائي: سبال بلس + مجموع الدولار)
     // 4..5 -> التوقيع (merged vertically)
     // 6..8 -> blank signature alignment rows matching the grid
     if (rowIdx <= 1) {
@@ -652,7 +652,7 @@ export function AccountsSheet({
       return (
         <>
           <td
-            title="مجموع الخزنة = مجموع الريال + مجموع الدولار"
+            title="مجموع الخزنة = سبال بلس + مجموع الدولار"
             className={`border border-white/20 ${warmBarBg} py-1.5 px-2 text-xs sm:text-sm font-bold text-white whitespace-nowrap`}
           >
             مجموع الخزنة

@@ -89,11 +89,16 @@
     min-height: 0 !important;
   }
 
+  html:has(.custom-template-print-page) {
+    page: custom-template-portrait;
+  }
+
   html:has(.custom-template-print-page.is-landscape) {
     page: custom-template-landscape;
   }
 
   .custom-template-print-page {
+    page: custom-template-portrait;
     width: 100% !important;
     height: auto !important;
     padding: 0 !important;
@@ -124,6 +129,48 @@
   .custom-template-print-page.is-landscape img {
     max-width: 100% !important;
     max-height: 97vh !important;
+  }
+
+  /* Full-paper edge-to-edge zero-white-border printing for الشهادات والتصاريح */
+  html:has(.cert-print-page:not(.is-multipage)),
+  body:has(.cert-print-page:not(.is-multipage)) {
+    width: 210mm !important;
+    height: 297mm !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: hidden !important;
+  }
+
+  html:has(.cert-print-page.is-landscape:not(.is-multipage)),
+  body:has(.cert-print-page.is-landscape:not(.is-multipage)) {
+    width: 297mm !important;
+    height: 210mm !important;
+  }
+
+  .cert-print-page:not(.is-multipage) {
+    width: 210mm !important;
+    height: 297mm !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: hidden !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .cert-print-page.is-landscape:not(.is-multipage) {
+    width: 297mm !important;
+    height: 210mm !important;
+  }
+
+  .cert-print-page:not(.is-multipage) img,
+  .cert-print-page.is-landscape:not(.is-multipage) img {
+    width: 100% !important;
+    height: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    object-fit: fill !important;
   }
 
   .custom-template-print-page.is-multipage {

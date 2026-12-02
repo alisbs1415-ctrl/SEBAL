@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Award, ImageOff, Printer } from 'lucide-react';
 import type { CertificatePermitItem } from '../types/hotel';
+import { trimImageDataUrlWhiteBorders } from '../utils/roomHelpers';
 
 interface CertificatesPermitsSheetProps {
   certificates: CertificatePermitItem[];
@@ -8,6 +9,28 @@ interface CertificatesPermitsSheetProps {
   templateImages?: Record<string, string>;
   onSelectCert: (certId: string) => void;
   onPrint?: () => void;
+}
+
+function useTrimmedCertificateImage(imageUrl?: string): string {
+  const [trimmedUrl, setTrimmedUrl] = useState(imageUrl || '');
+
+  useEffect(() => {
+    const raw = imageUrl || '';
+    setTrimmedUrl(raw);
+    if (!raw) return;
+
+    let cancelled = false;
+    void trimImageDataUrlWhiteBorders(raw).then((next) => {
+      if (!cancelled && next) {
+        setTrimmedUrl(next);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [imageUrl]);
+
+  return trimmedUrl;
 }
 
 export function CertificatesPermitsSheet({
@@ -19,7 +42,8 @@ export function CertificatesPermitsSheet({
 }: CertificatesPermitsSheetProps) {
   const activeCert =
     certificates.find((c) => c.id === activeCertId) || certificates[0] || null;
-  const activeImageUrl = activeCert ? templateImages[`cert:${activeCert.id}`] || '' : '';
+  const rawImageUrl = activeCert ? templateImages[`cert:${activeCert.id}`] || '' : '';
+  const activeImageUrl = useTrimmedCertificateImage(rawImageUrl);
 
   return (
     <div dir="rtl" className="space-y-4">
@@ -70,11 +94,11 @@ export function CertificatesPermitsSheet({
 
           {activeImageUrl ? (
             <div className="flex justify-center">
-              <div className="w-fit max-w-[820px] max-w-full rounded-xl overflow-hidden bg-white shadow-md">
+              <div className="w-full max-w-[780px] rounded-xl overflow-hidden shadow-md">
                 <img
                   src={activeImageUrl}
                   alt={activeCert.title}
-                  className="max-w-full h-auto block"
+                  className="w-full h-auto block"
                 />
               </div>
             </div>
@@ -124,11 +148,12 @@ export function CertificatesPermitsPrintSheet({
   title: string;
   imageUrl?: string;
 }) {
+  const effectiveUrl = useTrimmedCertificateImage(imageUrl);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const [dims, setDims] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
   useEffect(() => {
-    if (!imageUrl) return;
+    if (!effectiveUrl) return;
     let cancelled = false;
     const probe = new window.Image();
     probe.onload = () => {
@@ -136,7 +161,7 @@ export function CertificatesPermitsPrintSheet({
         setDims({ w: probe.naturalWidth, h: probe.naturalHeight });
       }
     };
-    probe.src = imageUrl;
+    probe.src = effectiveUrl;
 
     const el = imgRef.current;
     if (el && el.complete && el.naturalWidth > 0) {
@@ -145,9 +170,9 @@ export function CertificatesPermitsPrintSheet({
     return () => {
       cancelled = true;
     };
-  }, [imageUrl]);
+  }, [effectiveUrl]);
 
-  if (!imageUrl) {
+  if (!effectiveUrl) {
     return (
       <div dir="rtl" className="w-full bg-white text-black p-8 text-center font-bold">
         لا توجد صورة مرفوعة لـ {title}.
@@ -161,13 +186,13 @@ export function CertificatesPermitsPrintSheet({
   return (
     <div
       dir="rtl"
-      className={`custom-template-print-page ${isLandscape ? 'is-landscape' : ''} ${
+      className={`cert-print-page custom-template-print-page ${isLandscape ? 'is-landscape' : ''} ${
         isMultiPage ? 'is-multipage' : ''
       } w-full bg-white text-black`}
     >
       <img
         ref={imgRef}
-        src={imageUrl}
+        src={effectiveUrl}
         alt={title}
         onLoad={(e) => {
           const el = e.currentTarget;
@@ -175,7 +200,7 @@ export function CertificatesPermitsPrintSheet({
             setDims({ w: el.naturalWidth, h: el.naturalHeight });
           }
         }}
-        className="max-w-full h-auto mx-auto block"
+        className="w-full h-full block"
       />
     </div>
   );

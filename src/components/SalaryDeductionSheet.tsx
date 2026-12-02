@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { Archive, Printer, Save, Trash2 } from 'lucide-react';
+import { Archive, Calendar, Printer, Save, Trash2 } from 'lucide-react';
 import type { SalaryDeductionData } from '../types/hotel';
 import {
   ESTABLISHMENT_LOGO_URL,
   SEBAL_LOGO_URL,
+  getTodayFormDate,
   normalizeDigits,
 } from '../utils/roomHelpers';
+import { useAutoTodayDate } from '../hooks/useAutoTodayDate';
 
 interface SalaryDeductionSheetProps {
   data: SalaryDeductionData;
@@ -37,6 +39,7 @@ export function SalaryDeductionSheet({
   onSaveArchive,
   onOpenArchive,
 }: SalaryDeductionSheetProps) {
+  const todayAutoDate = useAutoTodayDate(getTodayFormDate);
   const [estLogoError, setEstLogoError] = useState(false);
   const [sebalLogoError, setSebalLogoError] = useState(false);
 
@@ -110,10 +113,17 @@ export function SalaryDeductionSheet({
             </div>
           </div>
 
-          <div className="text-center">
+          <div className="text-center space-y-1.5">
             <h2 className="inline-block text-lg sm:text-2xl font-extrabold text-white underline underline-offset-8 decoration-[#4BB5A9]">
               نموذج خصم من الراتب
             </h2>
+            <div className="flex items-center justify-center gap-1.5 text-xs font-bold text-slate-300 pt-1">
+              <Calendar className="w-3.5 h-3.5 text-[#4BB5A9]" />
+              <span>التاريخ:</span>
+              <span dir="ltr" className="font-mono-num text-[#4BB5A9]">
+                {todayAutoDate}
+              </span>
+            </div>
           </div>
 
           <div className="flex justify-center sm:justify-end">
@@ -494,13 +504,22 @@ export function SalaryDeductionSheet({
 /**
  * Clean A4 printable replica matching the reference Salary Deduction Form image.
  */
-export function SalaryDeductionPrintSheet({ data }: { data: SalaryDeductionData }) {
+export function SalaryDeductionPrintSheet({
+  data,
+  displayDate,
+}: {
+  data: SalaryDeductionData;
+  displayDate?: string;
+}) {
+  const todayAutoDate = useAutoTodayDate(getTodayFormDate);
+  const topDate = displayDate || todayAutoDate;
+
   return (
     <div
       dir="rtl"
       className="w-full max-w-[800px] mx-auto bg-white text-black p-6 font-sans leading-relaxed"
     >
-      {/* Top Row: Establishment Logo (Right) + Title (Center) + Hotel Logo (Left) */}
+      {/* Top Row: Establishment Logo (Right) + Title & Date (Center) + Hotel Logo (Left) */}
       <div className="grid grid-cols-3 items-center gap-4 mb-8">
         <div className="flex justify-start">
           <img
@@ -511,10 +530,16 @@ export function SalaryDeductionPrintSheet({ data }: { data: SalaryDeductionData 
           />
         </div>
 
-        <div className="text-center">
+        <div className="text-center space-y-1.5">
           <h1 className="inline-block text-xl font-extrabold underline underline-offset-4">
             نموذج خصم من الراتب
           </h1>
+          <div className="text-xs font-bold">
+            <span>التاريخ: </span>
+            <span dir="ltr" className="font-mono-num">
+              {topDate}
+            </span>
+          </div>
         </div>
 
         <div className="flex justify-end">

@@ -225,8 +225,8 @@ function normalizeLeaveRequest(raw?: Partial<LeaveRequestData> | null): LeaveReq
   const base = createEmptyLeaveRequest();
   if (!raw || typeof raw !== 'object') return base;
   const s = (val: unknown, fallback = '') => (typeof val === 'string' ? val : fallback);
-  return {
-    requestDate: s(raw.requestDate, base.requestDate).trim() || base.requestDate,
+  const out: LeaveRequestData = {
+    requestDate: s(raw.requestDate).trim(),
     applicantName: s(raw.applicantName),
     jobTitle: s(raw.jobTitle),
     department: s(raw.department),
@@ -248,6 +248,30 @@ function normalizeLeaveRequest(raw?: Partial<LeaveRequestData> | null): LeaveReq
     adminManagerSignature: s(raw.adminManagerSignature),
     adminManagerDate: s(raw.adminManagerDate),
   };
+  const hasContent = Boolean(
+    out.applicantName.trim() ||
+      out.jobTitle.trim() ||
+      out.department.trim() ||
+      out.telExt.trim() ||
+      out.startDate.trim() ||
+      out.endDate.trim() ||
+      out.vacationDays.trim() ||
+      out.leaveType ||
+      out.otherReason.trim() ||
+      out.employeeSignature.trim() ||
+      out.employeeSignDate.trim() ||
+      out.managerOpinion.trim() ||
+      out.managerName.trim() ||
+      out.managerJobTitle.trim() ||
+      out.directManagerSignature.trim() ||
+      out.directManagerDate.trim() ||
+      out.adminManagerSignature.trim() ||
+      out.adminManagerDate.trim()
+  );
+  if (!hasContent && /^\d{4}\s*\/\s*\d{1,2}\s*\/\s*\d{1,2}$/.test(out.requestDate)) {
+    out.requestDate = '';
+  }
+  return out;
 }
 
 function normalizePurchaseOrder(raw?: Partial<PurchaseOrderData> | null): PurchaseOrderData {
@@ -275,18 +299,38 @@ function normalizePurchaseOrder(raw?: Partial<PurchaseOrderData> | null): Purcha
       };
     }
   );
-  return {
+  const out: PurchaseOrderData = {
     organizationName: s(raw.organizationName, base.organizationName) || base.organizationName,
     hotelName: s(raw.hotelName, base.hotelName),
     departmentName: s(raw.departmentName, base.departmentName),
     orderNumber: s(raw.orderNumber),
-    date: s(raw.date, base.date) || base.date,
+    date: s(raw.date).trim(),
     rows,
     deptHeadSignature: s(raw.deptHeadSignature),
     purchasingManagerSignature: s(raw.purchasingManagerSignature),
     financeManagerSignature: s(raw.financeManagerSignature),
     storekeeperSignature: s(raw.storekeeperSignature),
   };
+  const hasContent = Boolean(
+    out.orderNumber.trim() ||
+      out.deptHeadSignature.trim() ||
+      out.purchasingManagerSignature.trim() ||
+      out.financeManagerSignature.trim() ||
+      out.storekeeperSignature.trim() ||
+      out.rows.some(
+        (r) =>
+          r.supplyOrderNo.trim() ||
+          r.supplierName.trim() ||
+          r.unitPrice.trim() ||
+          r.quantity.trim() ||
+          r.unit.trim() ||
+          r.itemName.trim()
+      )
+  );
+  if (!hasContent && /^\d{4}\s*\/\s*\d{1,2}\s*\/\s*\d{1,2}$/.test(out.date)) {
+    out.date = '';
+  }
+  return out;
 }
 
 function normalizeWorkCommencement(
@@ -565,9 +609,9 @@ function normalizeDisbursementApproval(
   const base = createEmptyDisbursementApproval();
   if (!raw || typeof raw !== 'object') return base;
   const s = (val: unknown, fallback = '') => (typeof val === 'string' ? val : fallback);
-  return {
+  const out: DisbursementApprovalData = {
     financeDeptRef: s(raw.financeDeptRef),
-    issueDate: s(raw.issueDate, base.issueDate) || base.issueDate,
+    issueDate: s(raw.issueDate).trim(),
     applicantName: s(raw.applicantName),
     amountNumeric: s(raw.amountNumeric),
     amountWords: s(raw.amountWords),
@@ -581,6 +625,23 @@ function normalizeDisbursementApproval(
     officerSignature: s(raw.officerSignature),
     generalManagerSignature: s(raw.generalManagerSignature),
   };
+  const hasContent = Boolean(
+    out.financeDeptRef.trim() ||
+      out.applicantName.trim() ||
+      out.amountNumeric.trim() ||
+      out.amountWords.trim() ||
+      out.serviceDescription.trim() ||
+      out.managementOpinion.trim() ||
+      out.disbursementMonth.trim() ||
+      out.disbursementDay.trim() ||
+      out.paymentMethod !== '' ||
+      out.officerSignature.trim() ||
+      out.generalManagerSignature.trim()
+  );
+  if (!hasContent && /^\d{4}\s*\/\s*\d{1,2}\s*\/\s*\d{1,2}$/.test(out.issueDate)) {
+    out.issueDate = '';
+  }
+  return out;
 }
 
 function normalizeCustodyReceipt(

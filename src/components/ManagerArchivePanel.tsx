@@ -74,31 +74,73 @@ const FOLDER_ITEMS: ReadonlyArray<{
 
 function renderManagerRecordSheet(rec: ManagerSavedRecord) {
   if (rec.folder === 'purchase' && rec.purchaseOrder) {
-    return <PurchaseOrderPrintSheet purchaseOrder={rec.purchaseOrder} />;
+    return (
+      <PurchaseOrderPrintSheet
+        purchaseOrder={rec.purchaseOrder}
+        displayDate={rec.savedDateStr}
+      />
+    );
   }
   if (rec.folder === 'commencement' && rec.workCommencement) {
-    return <WorkCommencementPrintSheet data={rec.workCommencement} />;
+    return (
+      <WorkCommencementPrintSheet
+        data={rec.workCommencement}
+        displayDate={rec.savedDateStr}
+      />
+    );
   }
   if (rec.folder === 'completion' && rec.workCompletion) {
-    return <WorkCompletionPrintSheet data={rec.workCompletion} />;
+    return (
+      <WorkCompletionPrintSheet data={rec.workCompletion} displayDate={rec.savedDateStr} />
+    );
   }
   if (rec.folder === 'deduction' && rec.salaryDeduction) {
-    return <SalaryDeductionPrintSheet data={rec.salaryDeduction} />;
+    return (
+      <SalaryDeductionPrintSheet
+        data={rec.salaryDeduction}
+        displayDate={rec.savedDateStr}
+      />
+    );
   }
   if (rec.folder === 'settlement' && rec.finalSettlement) {
-    return <FinalSettlementPrintSheet data={rec.finalSettlement} />;
+    return (
+      <FinalSettlementPrintSheet
+        data={rec.finalSettlement}
+        displayDate={rec.savedDateStr}
+      />
+    );
   }
   if (rec.folder === 'profile' && rec.employeeProfile) {
-    return <EmployeeProfilePrintSheet data={rec.employeeProfile} />;
+    return (
+      <EmployeeProfilePrintSheet
+        data={rec.employeeProfile}
+        displayDate={rec.savedDateStr}
+      />
+    );
   }
   if (rec.folder === 'disbursement' && rec.disbursementApproval) {
-    return <DisbursementApprovalPrintSheet data={rec.disbursementApproval} />;
+    return (
+      <DisbursementApprovalPrintSheet
+        data={rec.disbursementApproval}
+        displayDate={rec.savedDateStr}
+      />
+    );
   }
   if (rec.folder === 'termination' && rec.workerTermination) {
-    return <WorkerTerminationPrintSheet data={rec.workerTermination} />;
+    return (
+      <WorkerTerminationPrintSheet
+        data={rec.workerTermination}
+        displayDate={rec.savedDateStr}
+      />
+    );
   }
   if (rec.folder === 'fingerprint' && rec.fingerprintDeclaration) {
-    return <FingerprintDeclarationPrintSheet data={rec.fingerprintDeclaration} />;
+    return (
+      <FingerprintDeclarationPrintSheet
+        data={rec.fingerprintDeclaration}
+        displayDate={rec.savedDateStr}
+      />
+    );
   }
   return (
     <div dir="rtl" className="p-8 text-center text-sm font-bold text-slate-600">

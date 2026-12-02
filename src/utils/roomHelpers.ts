@@ -108,6 +108,14 @@ export function createEmptyAccountsSheet(): AccountsSheetData {
   };
 }
 
+export function getTodayFormDate(): string {
+  const now = new Date();
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  return `${yyyy}/${mm}/${dd}`;
+}
+
 export function getTodayLeaveDate(): string {
   const now = new Date();
   return `${now.getFullYear()}/${now.getMonth() + 1}/${now.getDate()}`;
@@ -115,7 +123,7 @@ export function getTodayLeaveDate(): string {
 
 export function createEmptyLeaveRequest(): LeaveRequestData {
   return {
-    requestDate: getTodayLeaveDate(),
+    requestDate: '',
     applicantName: '',
     jobTitle: '',
     department: '',
@@ -166,7 +174,7 @@ export function createEmptyPurchaseOrder(): PurchaseOrderData {
     hotelName: 'فندق سبال بلس',
     departmentName: 'الإدارة المالية',
     orderNumber: '',
-    date: getTodayPurchaseDate(),
+    date: '',
     rows: Array.from({ length: DEFAULT_PURCHASE_ROW_COUNT }, () => createEmptyPurchaseRow()),
     deptHeadSignature: '',
     purchasingManagerSignature: '',
@@ -384,7 +392,7 @@ export function getTodayDisbursementDate(): string {
 export function createEmptyDisbursementApproval(): DisbursementApprovalData {
   return {
     financeDeptRef: '',
-    issueDate: getTodayDisbursementDate(),
+    issueDate: '',
     applicantName: '',
     amountNumeric: '',
     amountWords: '',
@@ -483,52 +491,65 @@ export function getTemplateDisplayLabel(
   return key;
 }
 
+function isNonWhiteInkPixel(data: Uint8ClampedArray, idx: number): boolean {
+  const a = data[idx + 3];
+  if (a < 20) return false;
+  const r = data[idx];
+  const g = data[idx + 1];
+  const b = data[idx + 2];
+  if (r < 238 || g < 238 || b < 238) return true;
+  const maxChannel = Math.max(r, g, b);
+  const minChannel = Math.min(r, g, b);
+  return maxChannel - minChannel > 16;
+}
+
 function trimWhiteBordersFromCanvas(sourceCanvas: HTMLCanvasElement): HTMLCanvasElement {
   const w = sourceCanvas.width;
   const h = sourceCanvas.height;
-  if (w < 4 || h < 4) return sourceCanvas;
+  if (w < 8 || h < 8) return sourceCanvas;
   const ctx = sourceCanvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return sourceCanvas;
 
   const imgData = ctx.getImageData(0, 0, w, h);
   const data = imgData.data;
 
-  let minX = w;
-  let minY = h;
-  let maxX = -1;
-  let maxY = -1;
+  const colInkCounts = new Uint32Array(w);
+  const rowInkCounts = new Uint32Array(h);
 
-  // Detect any pixel noticeably darker than white background without leaving pale scanner halos
-  const threshold = 242;
   for (let y = 0; y < h; y++) {
     const rowOffset = y * w * 4;
+    let rowCount = 0;
     for (let x = 0; x < w; x++) {
-      const i = rowOffset + x * 4;
-      const a = data[i + 3];
-      if (a < 20) continue;
-      if (data[i] < threshold || data[i + 1] < threshold || data[i + 2] < threshold) {
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
+      if (isNonWhiteInkPixel(data, rowOffset + x * 4)) {
+        colInkCounts[x] += 1;
+        rowCount += 1;
       }
     }
+    rowInkCounts[y] = rowCount;
   }
 
-  if (maxX < minX || maxY < minY) {
+  // Require a tiny density threshold so isolated scanner specks / faint page border artifacts don't preserve white margins
+  const minColInk = Math.max(2, Math.floor(h * 0.0025));
+  const minRowInk = Math.max(2, Math.floor(w * 0.0025));
+
+  let minX = 0;
+  while (minX < w && colInkCounts[minX] < minColInk) minX++;
+  let maxX = w - 1;
+  while (maxX > minX && colInkCounts[maxX] < minColInk) maxX--;
+
+  let minY = 0;
+  while (minY < h && rowInkCounts[minY] < minRowInk) minY++;
+  let maxY = h - 1;
+  while (maxY > minY && rowInkCounts[maxY] < minRowInk) maxY--;
+
+  if (maxX <= minX || maxY <= minY) {
     return sourceCanvas;
   }
 
-  // Keep a 1px guard so outer document edges stay crisp without excess white bars
-  const pad = 1;
-  const cropX = Math.max(0, minX - pad);
-  const cropY = Math.max(0, minY - pad);
-  const cropRight = Math.min(w - 1, maxX + pad);
-  const cropBottom = Math.min(h - 1, maxY + pad);
-  const cropW = cropRight - cropX + 1;
-  const cropH = cropBottom - cropY + 1;
+  const cropW = maxX - minX + 1;
+  const cropH = maxY - minY + 1;
 
-  if (cropW < 20 || cropH < 20 || (cropW >= w - 2 && cropH >= h - 2)) {
+  if (cropW < 24 || cropH < 24 || (cropW >= w - 2 && cropH >= h - 2)) {
     return sourceCanvas;
   }
 
@@ -539,12 +560,65 @@ function trimWhiteBordersFromCanvas(sourceCanvas: HTMLCanvasElement): HTMLCanvas
   if (!outCtx) return sourceCanvas;
   outCtx.fillStyle = '#ffffff';
   outCtx.fillRect(0, 0, cropW, cropH);
-  outCtx.drawImage(sourceCanvas, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+  outCtx.drawImage(sourceCanvas, minX, minY, cropW, cropH, 0, 0, cropW, cropH);
   return outCanvas;
 }
 
+const trimmedDataUrlCache = new Map<string, string>();
+
+/**
+ * Strips outer white scanner/PDF margins from an already-encoded data URL on the fly
+ * so both newly uploaded and previously stored certificates/permits print edge-to-edge.
+ */
+export async function trimImageDataUrlWhiteBorders(dataUrl: string): Promise<string> {
+  const safe = sanitizeSafeTemplateImageUrl(dataUrl);
+  if (!safe || typeof document === 'undefined') return dataUrl;
+  const cached = trimmedDataUrlCache.get(safe);
+  if (cached) return cached;
+
+  return new Promise<string>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        if (!w || !h) {
+          resolve(safe);
+          return;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(safe);
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        const trimmed = trimWhiteBordersFromCanvas(canvas);
+        if (trimmed === canvas) {
+          if (trimmedDataUrlCache.size > 30) trimmedDataUrlCache.clear();
+          trimmedDataUrlCache.set(safe, safe);
+          resolve(safe);
+          return;
+        }
+        const encoded = encodeCanvasSafeJpeg(trimmed, '');
+        if (trimmedDataUrlCache.size > 30) trimmedDataUrlCache.clear();
+        trimmedDataUrlCache.set(safe, encoded);
+        resolve(encoded);
+      } catch {
+        resolve(safe);
+      }
+    };
+    img.onerror = () => resolve(safe);
+    img.src = safe;
+  });
+}
+
 function encodeCanvasSafeJpeg(canvas: HTMLCanvasElement, errorMsg: string): string {
-  const qualities = [0.9, 0.84, 0.76, 0.66];
+  const qualities = [0.92, 0.86, 0.78, 0.68];
   for (const q of qualities) {
     const encoded = canvas.toDataURL('image/jpeg', q);
     const safe = sanitizeSafeTemplateImageUrl(encoded);
@@ -1194,7 +1268,8 @@ export function computeAccountsSheetTotals(accounts: AccountsSheetData) {
   const dollarRate =
     Number.isFinite(accounts.dollarRate) && accounts.dollarRate > 0 ? accounts.dollarRate : 3.72;
   const dollarInSar = Math.round(dollarTotal * dollarRate * 100) / 100;
-  const vaultCashTotal = Math.round((riyalTotal + dollarInSar) * 100) / 100;
+  // مجموع الخزنة = سبال بلس + الدولار (بالريال)
+  const vaultCashTotal = Math.round(((accounts.sebalPlus || 0) + dollarInSar) * 100) / 100;
   const accountsTotal =
     Math.round(
       ((accounts.sebalPlus || 0) + (accounts.sebalAlmasy || 0) + (accounts.sebal || 0)) * 100

@@ -11,8 +11,10 @@ import type {
 import {
   ESTABLISHMENT_LOGO_URL,
   SEBAL_LOGO_URL,
+  getTodayFormDate,
   normalizeDigits,
 } from '../utils/roomHelpers';
+import { useAutoTodayDate } from '../hooks/useAutoTodayDate';
 
 interface EmployeeProfileSheetProps {
   data: EmployeeProfileData;
@@ -37,8 +39,11 @@ export function EmployeeProfileSheet({
   onSaveArchive,
   onOpenArchive,
 }: EmployeeProfileSheetProps) {
+  const todayAutoDate = useAutoTodayDate(getTodayFormDate);
   const [estLogoError, setEstLogoError] = useState(false);
   const [sebalLogoError, setSebalLogoError] = useState(false);
+  const displayDateEn = data.dateEn.trim() || todayAutoDate;
+  const displayDateAr = data.dateAr.trim() || todayAutoDate;
 
   const hasAnyContent = Boolean(
     data.nameAr.trim() ||
@@ -168,7 +173,7 @@ export function EmployeeProfileSheet({
               <input
                 type="text"
                 readOnly={isGuest}
-                value={data.dateEn}
+                value={displayDateEn}
                 onChange={(e) => onUpdate({ dateEn: normalizeDigits(e.target.value) })}
                 className="flex-1 min-w-0 h-7 px-1.5 bg-transparent border-b border-dashed border-white/30 text-white focus:outline-none focus:border-[#4BB5A9]"
               />
@@ -450,7 +455,7 @@ export function EmployeeProfileSheet({
                 type="text"
                 dir="ltr"
                 readOnly={isGuest}
-                value={data.dateAr}
+                value={displayDateAr}
                 onChange={(e) => onUpdate({ dateAr: normalizeDigits(e.target.value) })}
                 className="flex-1 min-w-0 h-7 px-1.5 bg-transparent border-b border-dashed border-white/30 text-right font-mono-num text-white focus:outline-none focus:border-[#4BB5A9]"
               />
@@ -1615,7 +1620,16 @@ export function EmployeeProfileSheet({
 /**
  * Clean 2-page Black & White A4 printable replica matching IMG_0667f95c.jpg.
  */
-export function EmployeeProfilePrintSheet({ data }: { data: EmployeeProfileData }) {
+export function EmployeeProfilePrintSheet({
+  data,
+  displayDate,
+}: {
+  data: EmployeeProfileData;
+  displayDate?: string;
+}) {
+  const todayAutoDate = useAutoTodayDate(getTodayFormDate);
+  const topDateEn = data.dateEn.trim() || displayDate || todayAutoDate;
+  const topDateAr = data.dateAr.trim() || displayDate || todayAutoDate;
   const CheckBox = ({ checked }: { checked: boolean }) => (
     <span className="inline-flex items-center justify-center w-3.5 h-3.5 border border-black text-[9px] font-bold align-middle mx-1">
       {checked ? '✓' : ''}
@@ -1665,7 +1679,7 @@ export function EmployeeProfilePrintSheet({ data }: { data: EmployeeProfileData 
               <td className="border border-black p-2.5 align-top space-y-1.5">
                 <div className="flex gap-1">
                   <span className="font-bold">Date:</span>
-                  <span className="flex-1 border-b border-dotted border-black px-1">{data.dateEn}</span>
+                  <span className="flex-1 border-b border-dotted border-black px-1 font-mono-num">{topDateEn}</span>
                 </div>
                 <div className="flex gap-1">
                   <span className="font-bold">Position applied for :</span>
@@ -1758,7 +1772,7 @@ export function EmployeeProfilePrintSheet({ data }: { data: EmployeeProfileData 
               <td dir="rtl" className="border border-black p-2.5 align-top space-y-1.5 text-right">
                 <div className="flex gap-1">
                   <span className="font-bold">التاريخ :</span>
-                  <span dir="ltr" className="flex-1 border-b border-dotted border-black px-1 text-right font-mono-num">{data.dateAr}</span>
+                  <span dir="ltr" className="flex-1 border-b border-dotted border-black px-1 text-right font-mono-num">{topDateAr}</span>
                 </div>
                 <div className="flex gap-1">
                   <span className="font-bold">الوظيفة المتقدم لها :</span>

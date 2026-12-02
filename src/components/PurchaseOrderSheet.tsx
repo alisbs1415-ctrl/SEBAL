@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Archive, Minus, Plus, Printer, Save, Trash2 } from 'lucide-react';
 import type { PurchaseOrderData, PurchaseOrderRow } from '../types/hotel';
 import {
@@ -6,6 +6,7 @@ import {
   getTodayPurchaseDate,
   normalizeDigits,
 } from '../utils/roomHelpers';
+import { useAutoTodayDate } from '../hooks/useAutoTodayDate';
 
 interface PurchaseOrderSheetProps {
   purchaseOrder: PurchaseOrderData;
@@ -21,29 +22,6 @@ interface PurchaseOrderSheetProps {
   onOpenArchive?: () => void;
 }
 
-function useTodayPurchaseDateString(): string {
-  const [today, setToday] = useState(() => getTodayPurchaseDate());
-
-  useEffect(() => {
-    const refresh = () => {
-      const next = getTodayPurchaseDate();
-      setToday((prev) => (prev === next ? prev : next));
-    };
-
-    refresh();
-    const intervalId = window.setInterval(refresh, 30_000);
-    window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      window.clearInterval(intervalId);
-      window.removeEventListener('focus', refresh);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, []);
-
-  return today;
-}
-
 export function PurchaseOrderSheet({
   purchaseOrder,
   isGuest,
@@ -57,7 +35,7 @@ export function PurchaseOrderSheet({
   onSaveArchive,
   onOpenArchive,
 }: PurchaseOrderSheetProps) {
-  const todayAutoDate = useTodayPurchaseDateString();
+  const todayAutoDate = useAutoTodayDate(getTodayPurchaseDate);
   const [logoError, setLogoError] = useState(false);
 
   const displayDate = purchaseOrder.date.trim() || todayAutoDate;
@@ -446,9 +424,15 @@ export function PurchaseOrderSheet({
 /**
  * Clean A4 printable replica matching the reference Purchase Order Excel sheet & SEBAL logo.
  */
-export function PurchaseOrderPrintSheet({ purchaseOrder }: { purchaseOrder: PurchaseOrderData }) {
-  const todayAutoDate = useTodayPurchaseDateString();
-  const displayDate = purchaseOrder.date.trim() || todayAutoDate;
+export function PurchaseOrderPrintSheet({
+  purchaseOrder,
+  displayDate: archiveDate,
+}: {
+  purchaseOrder: PurchaseOrderData;
+  displayDate?: string;
+}) {
+  const todayAutoDate = useAutoTodayDate(getTodayPurchaseDate);
+  const displayDate = purchaseOrder.date.trim() || archiveDate || todayAutoDate;
 
   return (
     <div dir="rtl" className="w-full max-w-[820px] mx-auto bg-white text-black p-3 font-sans">

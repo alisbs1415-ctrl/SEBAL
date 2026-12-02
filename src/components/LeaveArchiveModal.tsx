@@ -260,7 +260,10 @@ export function LeaveArchiveModal({
                 onPrintRecord(target);
               }}
             >
-              <LeaveRequestPrintSheet leaveRequest={previewRecord.leaveRequest} />
+              <LeaveRequestPrintSheet
+                leaveRequest={previewRecord.leaveRequest}
+                displayDate={previewRecord.savedDateStr}
+              />
             </ArchiveDocumentImagePreview>
           ) : (
             <>
