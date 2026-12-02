@@ -101,18 +101,33 @@ export function SettingsTemplatesModal({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
 
+  const wasOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      setActiveView('editor');
+      setOpenedFolder(false);
+      setCategory(isManagerMode ? 'manager' : 'certificates');
+      setShowAddCert(false);
+      setNewCertTitle('');
+      setEditingCertId(null);
+      setCertSubId((prev) =>
+        prev && certificates.some((c) => c.id === prev) ? prev : certificates[0]?.id || ''
+      );
+    }
+  }, [isOpen, isManagerMode, certificates]);
+
   useEffect(() => {
     if (!isOpen) return;
-    setActiveView('editor');
-    setOpenedFolder(false);
-    setCategory(isManagerMode ? 'manager' : 'certificates');
-    setShowAddCert(false);
-    setNewCertTitle('');
-    setEditingCertId(null);
     if (!certSubId || !certificates.some((c) => c.id === certSubId)) {
       setCertSubId(certificates[0]?.id || '');
     }
-  }, [isOpen, isManagerMode, certificates, certSubId]);
+  }, [isOpen, certificates, certSubId]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -259,10 +274,13 @@ export function SettingsTemplatesModal({
         {/* Header */}
         <div className="px-4 sm:px-6 py-4 border-b border-white/10 bg-[#141918] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            {activeView === 'editor' && openedFolder ? (
+            {(activeView === 'editor' && openedFolder) || activeView === 'history' ? (
               <button
                 type="button"
-                onClick={() => setOpenedFolder(false)}
+                onClick={() => {
+                  setActiveView('editor');
+                  setOpenedFolder(false);
+                }}
                 className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-bold text-slate-200 flex items-center gap-1.5 transition-colors shrink-0"
               >
                 <ArrowRight className="w-4 h-4 text-[#4BB5A9]" />
@@ -296,52 +314,37 @@ export function SettingsTemplatesModal({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="إغلاق"
-            className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                setActiveView((prev) => (prev === 'history' ? 'editor' : 'history'))
+              }
+              aria-pressed={activeView === 'history'}
+              className={`min-h-[40px] px-3.5 py-1.5 rounded-xl border text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                activeView === 'history'
+                  ? 'border-sky-400 bg-sky-500/20 text-white'
+                  : 'border-sky-400/35 bg-sky-500/10 hover:bg-sky-500/20 text-sky-200'
+              }`}
+            >
+              <History className="w-4 h-4 text-sky-300 shrink-0" />
+              <span>سجل</span>
+              {scopedHistory.length > 0 && (
+                <span className="font-mono-num min-w-[20px] h-5 px-1.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold flex items-center justify-center">
+                  {scopedHistory.length}
+                </span>
+              )}
+            </button>
 
-        {/* Top View Switcher: Editor | History Log */}
-        <div className="px-4 sm:px-6 pt-3 pb-2 bg-[#0F1716] border-b border-white/10 flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setActiveView('editor')}
-            className={`min-h-[40px] px-4 py-2 rounded-xl border text-xs sm:text-sm font-bold flex items-center gap-2 transition-colors ${
-              activeView === 'editor'
-                ? 'border-[#4BB5A9] bg-[#4BB5A9]/20 text-white'
-                : 'border-white/10 bg-[#0B1211] text-slate-300 hover:text-white'
-            }`}
-          >
-            {isManagerMode ? (
-              <ShieldCheck className="w-4 h-4 text-amber-300" />
-            ) : (
-              <FileEdit className="w-4 h-4 text-[#4BB5A9]" />
-            )}
-            <span>{isManagerMode ? 'نماذج خاص المدير' : 'تعديل النماذج والتصاريح'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveView('history')}
-            className={`min-h-[40px] px-4 py-2 rounded-xl border text-xs sm:text-sm font-bold flex items-center gap-2 transition-colors ${
-              activeView === 'history'
-                ? 'border-sky-400 bg-sky-500/20 text-white'
-                : 'border-white/10 bg-[#0B1211] text-slate-300 hover:text-white'
-            }`}
-          >
-            <History className="w-4 h-4 text-sky-300" />
-            <span>سجل حفظ التغيير</span>
-            {scopedHistory.length > 0 && (
-              <span className="font-mono-num min-w-[20px] h-5 px-1.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold flex items-center justify-center">
-                {scopedHistory.length}
-              </span>
-            )}
-          </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="إغلاق"
+              className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Body */}

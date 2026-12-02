@@ -346,7 +346,7 @@ export default function App() {
         </div>
       )}
 
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex-1 min-w-0 flex flex-col print:block print:flex-none print:m-0 print:p-0">
         <div className="print:hidden">
           {isLaptop ? (
             <LaptopHeader
@@ -400,7 +400,7 @@ export default function App() {
         </div>
 
         <main
-          className={`flex-1 w-full mx-auto print:p-0 print:max-w-none ${
+          className={`flex-1 w-full mx-auto print:block print:flex-none print:p-0 print:m-0 print:max-w-none ${
             isLaptop
               ? 'max-w-[1600px] px-4 sm:px-6 pt-5 pb-10'
               : 'max-w-7xl px-4 sm:px-6 pt-5 pb-24'

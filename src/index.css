@@ -80,13 +80,20 @@
     print-color-adjust: exact;
   }
 
+  html:has(.custom-template-print-page),
   body:has(.custom-template-print-page) {
     padding: 0 !important;
     margin: 0 !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+  }
+
+  html:has(.custom-template-print-page.is-landscape) {
+    page: custom-template-landscape;
   }
 
   .custom-template-print-page {
-    page: custom-template-portrait;
     width: 100% !important;
     height: auto !important;
     padding: 0 !important;
@@ -94,8 +101,10 @@
     display: block !important;
     text-align: center !important;
     overflow: visible !important;
-    break-inside: avoid;
-    page-break-inside: avoid;
+    break-before: auto !important;
+    page-break-before: auto !important;
+    break-inside: auto !important;
+    page-break-inside: auto !important;
   }
 
   .custom-template-print-page img {
@@ -103,7 +112,7 @@
     width: auto !important;
     max-width: 100% !important;
     height: auto !important;
-    max-height: 294mm !important;
+    max-height: 98vh !important;
     margin: 0 auto !important;
     object-fit: contain !important;
   }
@@ -113,16 +122,16 @@
   }
 
   .custom-template-print-page.is-landscape img {
-    max-width: 294mm !important;
-    max-height: 205mm !important;
+    max-width: 100% !important;
+    max-height: 97vh !important;
   }
 
   .custom-template-print-page.is-multipage {
     height: auto !important;
     display: block !important;
     overflow: visible !important;
-    break-inside: auto;
-    page-break-inside: auto;
+    break-inside: auto !important;
+    page-break-inside: auto !important;
   }
 
   .custom-template-print-page.is-multipage img {
