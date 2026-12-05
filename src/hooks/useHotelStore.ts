@@ -1069,10 +1069,27 @@ function loadBackupAccountsArchive(): AccountsSavedRecord[] {
 
 function saveBackupAccountsArchive(records: AccountsSavedRecord[]) {
   try {
-    localStorage.setItem(
-      ACCOUNTS_ARCHIVE_BACKUP_KEY,
-      JSON.stringify(normalizeAccountsArchive(records))
-    );
+    const normalized = normalizeAccountsArchive(records);
+    const deleted = loadDeletedIdsByKey(ACCOUNTS_ARCHIVE_DELETED_KEY);
+    let existing: AccountsSavedRecord[] = [];
+    try {
+      const raw = localStorage.getItem(ACCOUNTS_ARCHIVE_BACKUP_KEY);
+      if (raw) {
+        existing = normalizeAccountsArchive(JSON.parse(raw)).filter((r) => !deleted.has(r.id));
+      }
+    } catch {
+      existing = [];
+    }
+    const byId = new Map<string, AccountsSavedRecord>();
+    for (const item of [...existing, ...normalized]) {
+      if (!deleted.has(item.id)) {
+        byId.set(item.id, item);
+      }
+    }
+    const merged = Array.from(byId.values())
+      .sort((a, b) => b.savedAt - a.savedAt)
+      .slice(0, 500);
+    localStorage.setItem(ACCOUNTS_ARCHIVE_BACKUP_KEY, JSON.stringify(merged));
   } catch {
     // ignore
   }
@@ -1831,9 +1848,14 @@ function loadStateFromStorage(): AppState {
       parsed.deletedArchive,
       backupDeletedArchive
     );
+    const loadedCompanies = Array.isArray(parsed.companies) ? parsed.companies : [];
+    const loadedRooms = sanitizeOrphanedDistributedRooms(
+      Array.isArray(parsed.rooms) ? parsed.rooms : [],
+      loadedCompanies
+    );
     return {
-      rooms: Array.isArray(parsed.rooms) ? parsed.rooms : [],
-      companies: Array.isArray(parsed.companies) ? parsed.companies : [],
+      rooms: loadedRooms,
+      companies: loadedCompanies,
       vault: normalizeVaultCounts(parsed.vault),
       accounts: normalizeAccountsSheet(parsed.accounts),
       leaveRequest: normalizeLeaveRequest(parsed.leaveRequest),
@@ -1892,9 +1914,13 @@ function loadHistoryFromStorage(): UndoEntry[] {
   }
 }
 
+let durableHydratedOnce = false;
+
 function persistStoreToStorage(current: AppState, history: UndoEntry[]) {
-  // Always persist all archives & full state to IndexedDB (high quota, survives updates/logout)
-  void saveDurableAppState(current);
+  // Always persist all archives & full state to IndexedDB once initial IDB hydration finishes
+  if (durableHydratedOnce) {
+    void saveDurableAppState(current);
+  }
 
   // Persist individual archive backups FIRST so localStorage quota pressure never drops archives
   saveBackupArchive(current.managerArchive);
@@ -1980,6 +2006,26 @@ function normalizeRoomsList(raw: unknown): RoomItem[] {
     }));
 }
 
+function sanitizeOrphanedDistributedRooms(
+  rooms: RoomItem[],
+  companies: Company[]
+): RoomItem[] {
+  const companyIds = new Set(companies.map((c) => c.id));
+  let changed = false;
+  const next = rooms.map((r) => {
+    if (r.status === 'distributed' && (!r.companyId || !companyIds.has(r.companyId))) {
+      changed = true;
+      const { companyId: _dropped, ...rest } = r;
+      return {
+        ...rest,
+        status: 'available' as RoomStatus,
+      };
+    }
+    return r;
+  });
+  return changed ? next : rooms;
+}
+
 function normalizeCompaniesList(raw: unknown): Company[] {
   return fromRtdbArray<Partial<Company>>(raw)
     .filter(
@@ -2027,10 +2073,16 @@ function parseFirebaseWorkspaceSnapshot(raw: Record<string, unknown>): ParsedFir
         : createDefaultCertificates()
       : normalizeCertificates(fromRtdbArray(raw.certificates));
 
+  const parsedCompanies = normalizeCompaniesList(raw.companies);
+  const parsedRooms = sanitizeOrphanedDistributedRooms(
+    normalizeRoomsList(raw.rooms),
+    parsedCompanies
+  );
+
   return {
     state: {
-      rooms: normalizeRoomsList(raw.rooms),
-      companies: normalizeCompaniesList(raw.companies),
+      rooms: parsedRooms,
+      companies: parsedCompanies,
       vault: normalizeVaultCounts(raw.vault),
       accounts: normalizeAccountsSheet(raw.accounts as Partial<AccountsSheetData> | undefined),
       leaveRequest: normalizeLeaveRequest(raw.leaveRequest as Partial<LeaveRequestData> | undefined),
@@ -2178,6 +2230,8 @@ function mergeWorkspaceForSync(params: {
     mergedRooms = Array.from(roomByNum.values());
   }
 
+  mergedRooms = sanitizeOrphanedDistributedRooms(mergedRooms, mergedCompanies);
+
   // Archives
   const mergedManagerArchive =
     dirtySections.has('managerArchive') || mergePreExistingArchives
@@ -2186,14 +2240,12 @@ function mergeWorkspaceForSync(params: {
         )
       : rs.managerArchive.filter((item) => !tombstones[`mgr:${item.id}`]);
 
-  const mergedAccountsArchive =
-    dirtySections.has('accountsArchive') || mergePreExistingArchives
-      ? mergeAccountsArchives(
-          rs.accountsArchive,
-          localState.accountsArchive,
-          loadBackupAccountsArchive()
-        ).filter((item) => !tombstones[`acc:${item.id}`])
-      : rs.accountsArchive.filter((item) => !tombstones[`acc:${item.id}`]);
+  // Always preserve vault archives across updates/offline/sync unless explicitly deleted via tombstone
+  const mergedAccountsArchive = mergeAccountsArchives(
+    rs.accountsArchive,
+    localState.accountsArchive,
+    loadBackupAccountsArchive()
+  ).filter((item) => !tombstones[`acc:${item.id}`]);
 
   const mergedLeaveArchive =
     dirtySections.has('leaveArchive') || mergePreExistingArchives
@@ -2430,6 +2482,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
   useEffect(() => {
     let cancelled = false;
     void loadDurableSnapshot().then((snapshot) => {
+      durableHydratedOnce = true;
       if (cancelled) return;
       if (snapshot.deletedManagerRecords.length > 0) {
         setDeletedManagerRecords((prev) => {
@@ -2448,7 +2501,10 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       }
 
       const idbState = snapshot.appState;
-      if (!idbState) return;
+      if (!idbState) {
+        void saveDurableAppState(storeRef.current.current);
+        return;
+      }
 
       setStore((prev) => {
         const cur = prev.current;
@@ -2492,6 +2548,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
           Object.keys(mergedTemplateImages).length > Object.keys(cur.templateImages || {}).length;
 
         if (!archiveChanged && !templatesChanged) {
+          void saveDurableAppState(cur);
           return prev;
         }
 
@@ -2508,6 +2565,11 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
               ? cur.templateHistory
               : normalizeTemplateHistory(idbState.templateHistory),
         };
+        if (mergedAccounts.length > cur.accountsArchive.length) {
+          markDirtySections(['accountsArchive']);
+          saveBackupAccountsArchive(mergedAccounts);
+        }
+        void saveDurableAppState(nextCurrent);
         lastRemoteAppliedRef.current = {
           state: nextCurrent,
           deletedMgr: deletedManagerRecordsRef.current,
@@ -2809,13 +2871,15 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
           isInitial && !isGuest && !hasCompletedInitialFirebaseMigration();
 
         if (dirty.size === 0 && !needsInitialMigration) {
-          // Clean real-time update from another device
+          // Clean real-time update from another device (always union-merge vault archives so updates never wipe them)
           const cleanedManagerArchive = remote.state.managerArchive.filter(
             (item) => !mergedTombstones[`mgr:${item.id}`]
           );
-          const cleanedAccountsArchive = remote.state.accountsArchive.filter(
-            (item) => !mergedTombstones[`acc:${item.id}`]
-          );
+          const cleanedAccountsArchive = mergeAccountsArchives(
+            remote.state.accountsArchive,
+            storeRef.current.current.accountsArchive,
+            loadBackupAccountsArchive()
+          ).filter((item) => !mergedTombstones[`acc:${item.id}`]);
           const cleanedLeaveArchive = remote.state.leaveArchive.filter(
             (item) => !mergedTombstones[`leave:${item.id}`]
           );
@@ -2838,9 +2902,17 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
             deletedArchive: cleanedDeletedArchive,
           };
 
+          const remoteAccIds = new Set(remote.state.accountsArchive.map((r) => r.id));
+          const hasUnpushedVaultArchive =
+            !isGuest && cleanedAccountsArchive.some((r) => !remoteAccIds.has(r.id));
+
           applyRemoteSnapshotLocally(nextState, cleanedDeletedMgr);
           if (!isGuest) {
             markInitialFirebaseMigrationDone();
+            if (hasUnpushedVaultArchive) {
+              markDirtySections(['accountsArchive']);
+              void flushDirtyToFirebase();
+            }
           }
           return;
         }
@@ -2994,6 +3066,10 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
         return next;
       });
 
+      const preservedAccountsArchive = mergeAccountsArchives(
+        curState.accountsArchive,
+        target.snapshot.accountsArchive
+      );
       immediateFlushRef.current = true;
       setStore((prev) => {
         if (prev.history.length === 0) return prev;
@@ -3011,7 +3087,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
             fingerprintDeclaration: normalizeFingerprintDeclaration(
               entry.snapshot.fingerprintDeclaration
             ),
-            accountsArchive: normalizeAccountsArchive(entry.snapshot.accountsArchive),
+            accountsArchive: preservedAccountsArchive,
             leaveArchive: normalizeLeaveArchive(entry.snapshot.leaveArchive),
             custodyArchive: normalizeCustodyArchive(entry.snapshot.custodyArchive),
             deletedArchive: normalizeDeletedArchive(entry.snapshot.deletedArchive),
@@ -3085,31 +3161,32 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       let addedCount = 0;
       const skippedNumbers: string[] = [];
 
-      immediateFlushRef.current = true;
-      setStore((prev) => {
-        const existingSet = new Set(prev.current.rooms.map((r) => r.number.toUpperCase()));
-        const newRooms: RoomItem[] = [];
+      const prev = storeRef.current;
+      const existingSet = new Set(
+        prev.current.rooms.map((r) => normalizeDigits(r.number).trim().toUpperCase())
+      );
+      const newRooms: RoomItem[] = [];
 
-        for (const num of uniqueInput) {
-          if (existingSet.has(num)) {
-            skippedNumbers.push(num);
-            continue;
-          }
-          existingSet.add(num);
-          addedCount += 1;
-          newRooms.push({
-            id: generateId('rm'),
-            number: num,
-            type,
-            status: targetStatus,
-            companyId: targetStatus === 'distributed' ? companyId : undefined,
-            createdAt: now,
-            updatedAt: now,
-          });
+      for (const num of uniqueInput) {
+        if (existingSet.has(num)) {
+          skippedNumbers.push(num);
+          continue;
         }
+        existingSet.add(num);
+        addedCount += 1;
+        newRooms.push({
+          id: generateId('rm'),
+          number: num,
+          type,
+          status: targetStatus,
+          companyId: targetStatus === 'distributed' ? companyId : undefined,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
 
-        if (newRooms.length === 0) return prev;
-        return {
+      if (newRooms.length > 0) {
+        const nextStore = {
           history: pushUndo(
             prev.history,
             `إضافة ${newRooms.length} ${newRooms.length === 1 ? 'غرفة' : 'غرف'}`,
@@ -3120,7 +3197,12 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
             rooms: [...prev.current.rooms, ...newRooms],
           },
         };
-      });
+        storeRef.current = nextStore;
+        persistStoreToStorage(nextStore.current, nextStore.history);
+        markDirtySections(['rooms']);
+        immediateFlushRef.current = true;
+        setStore(nextStore);
+      }
 
       return { addedCount, skippedNumbers };
     },
@@ -3137,33 +3219,34 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       let addedCount = 0;
       const skippedNumbers: string[] = [];
 
-      immediateFlushRef.current = true;
-      setStore((prev) => {
-        const existingSet = new Set(prev.current.rooms.map((r) => r.number.toUpperCase()));
-        const newRooms: RoomItem[] = [];
+      const prev = storeRef.current;
+      const existingSet = new Set(
+        prev.current.rooms.map((r) => normalizeDigits(r.number).trim().toUpperCase())
+      );
+      const newRooms: RoomItem[] = [];
 
-        for (const entry of entries) {
-          const cleanNum = normalizeDigits(entry.number).trim().toUpperCase();
-          if (!cleanNum) continue;
-          if (existingSet.has(cleanNum)) {
-            skippedNumbers.push(cleanNum);
-            continue;
-          }
-          existingSet.add(cleanNum);
-          addedCount += 1;
-          newRooms.push({
-            id: generateId('rm'),
-            number: cleanNum,
-            type: entry.type,
-            status: targetStatus,
-            companyId: targetStatus === 'distributed' ? companyId : undefined,
-            createdAt: now,
-            updatedAt: now,
-          });
+      for (const entry of entries) {
+        const cleanNum = normalizeDigits(entry.number).trim().toUpperCase();
+        if (!cleanNum) continue;
+        if (existingSet.has(cleanNum)) {
+          skippedNumbers.push(cleanNum);
+          continue;
         }
+        existingSet.add(cleanNum);
+        addedCount += 1;
+        newRooms.push({
+          id: generateId('rm'),
+          number: cleanNum,
+          type: entry.type,
+          status: targetStatus,
+          companyId: targetStatus === 'distributed' ? companyId : undefined,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
 
-        if (newRooms.length === 0) return prev;
-        return {
+      if (newRooms.length > 0) {
+        const nextStore = {
           history: pushUndo(
             prev.history,
             `استيراد ${newRooms.length} غرفة من صورة`,
@@ -3174,7 +3257,12 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
             rooms: [...prev.current.rooms, ...newRooms],
           },
         };
-      });
+        storeRef.current = nextStore;
+        persistStoreToStorage(nextStore.current, nextStore.history);
+        markDirtySections(['rooms']);
+        immediateFlushRef.current = true;
+        setStore(nextStore);
+      }
 
       return { addedCount, skippedNumbers };
     },
@@ -3186,54 +3274,53 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
       roomId: string,
       patch: Partial<Pick<RoomItem, 'number' | 'type' | 'status' | 'companyId'>>
     ): { ok: boolean; error?: string } => {
-      let result: { ok: boolean; error?: string } = { ok: true };
+      const prev = storeRef.current;
+      const target = prev.current.rooms.find((r) => r.id === roomId);
+      if (!target) {
+        return { ok: false, error: 'الغرفة غير موجودة.' };
+      }
+      const nextNum =
+        patch.number !== undefined
+          ? normalizeDigits(patch.number).trim().toUpperCase()
+          : target.number;
+      if (!nextNum) {
+        return { ok: false, error: 'رقم الغرفة لا يمكن أن يكون فارغاً.' };
+      }
+      const duplicate = prev.current.rooms.find(
+        (r) => r.id !== roomId && normalizeDigits(r.number).trim().toUpperCase() === nextNum
+      );
+      if (duplicate) {
+        return { ok: false, error: `رقم الغرفة ${nextNum} مسجل بالفعل.` };
+      }
+
+      const nextStatus = patch.status ?? target.status;
+      const nextCompanyId =
+        nextStatus === 'distributed' ? patch.companyId ?? target.companyId : undefined;
+
+      const nextStore = {
+        history: pushUndo(prev.history, `تعديل الغرفة ${target.number}`, prev.current),
+        current: {
+          ...prev.current,
+          rooms: prev.current.rooms.map((r) =>
+            r.id === roomId
+              ? {
+                  ...r,
+                  number: nextNum,
+                  type: patch.type ?? r.type,
+                  status: nextStatus,
+                  companyId: nextCompanyId,
+                  updatedAt: Date.now(),
+                }
+              : r
+          ),
+        },
+      };
+      storeRef.current = nextStore;
+      persistStoreToStorage(nextStore.current, nextStore.history);
+      markDirtySections(['rooms']);
       immediateFlushRef.current = true;
-      setStore((prev) => {
-        const target = prev.current.rooms.find((r) => r.id === roomId);
-        if (!target) {
-          result = { ok: false, error: 'الغرفة غير موجودة.' };
-          return prev;
-        }
-        const nextNum =
-          patch.number !== undefined
-            ? normalizeDigits(patch.number).trim().toUpperCase()
-            : target.number;
-        if (!nextNum) {
-          result = { ok: false, error: 'رقم الغرفة لا يمكن أن يكون فارغاً.' };
-          return prev;
-        }
-        const duplicate = prev.current.rooms.find(
-          (r) => r.id !== roomId && r.number.toUpperCase() === nextNum
-        );
-        if (duplicate) {
-          result = { ok: false, error: `رقم الغرفة ${nextNum} مسجل بالفعل.` };
-          return prev;
-        }
-
-        const nextStatus = patch.status ?? target.status;
-        const nextCompanyId =
-          nextStatus === 'distributed' ? patch.companyId ?? target.companyId : undefined;
-
-        return {
-          history: pushUndo(prev.history, `تعديل الغرفة ${target.number}`, prev.current),
-          current: {
-            ...prev.current,
-            rooms: prev.current.rooms.map((r) =>
-              r.id === roomId
-                ? {
-                    ...r,
-                    number: nextNum,
-                    type: patch.type ?? r.type,
-                    status: nextStatus,
-                    companyId: nextCompanyId,
-                    updatedAt: Date.now(),
-                  }
-                : r
-            ),
-          },
-        };
-      });
-      return result;
+      setStore(nextStore);
+      return { ok: true };
     },
     []
   );
@@ -3318,28 +3405,30 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
 
   const toggleRoomsKey = useCallback((roomIds: string[]): boolean => {
     const idSet = new Set(roomIds);
-    let nextHasKey = true;
     const now = Date.now();
-    immediateFlushRef.current = true;
-    setStore((prev) => {
-      const targetRooms = prev.current.rooms.filter((r) => idSet.has(r.id));
-      if (targetRooms.length === 0) return prev;
-      const allAlreadyHaveKey = targetRooms.every((r) => Boolean(r.hasKey));
-      nextHasKey = !allAlreadyHaveKey;
-      return {
-        history: pushUndo(
-          prev.history,
-          `${nextHasKey ? 'تحديد كغير متاح 🔑' : 'إزالة غير متاح 🔑'} لـ ${targetRooms.length} غرف`,
-          prev.current
+    const prev = storeRef.current;
+    const targetRooms = prev.current.rooms.filter((r) => idSet.has(r.id));
+    if (targetRooms.length === 0) return true;
+    const allAlreadyHaveKey = targetRooms.every((r) => Boolean(r.hasKey));
+    const nextHasKey = !allAlreadyHaveKey;
+    const nextStore = {
+      history: pushUndo(
+        prev.history,
+        `${nextHasKey ? 'تحديد كغير متاح 🔑' : 'إزالة غير متاح 🔑'} لـ ${targetRooms.length} غرف`,
+        prev.current
+      ),
+      current: {
+        ...prev.current,
+        rooms: prev.current.rooms.map((r) =>
+          idSet.has(r.id) ? { ...r, hasKey: nextHasKey, updatedAt: now } : r
         ),
-        current: {
-          ...prev.current,
-          rooms: prev.current.rooms.map((r) =>
-            idSet.has(r.id) ? { ...r, hasKey: nextHasKey, updatedAt: now } : r
-          ),
-        },
-      };
-    });
+      },
+    };
+    storeRef.current = nextStore;
+    persistStoreToStorage(nextStore.current, nextStore.history);
+    markDirtySections(['rooms']);
+    immediateFlushRef.current = true;
+    setStore(nextStore);
     return nextHasKey;
   }, []);
 
@@ -3379,31 +3468,31 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
   const addCompany = useCallback((name: string): Company | null => {
     const cleanName = name.trim();
     if (!cleanName) return null;
-    let created: Company | null = null;
+    const prev = storeRef.current;
+    const existing = prev.current.companies.find(
+      (c) => c.name.trim().toLowerCase() === cleanName.toLowerCase()
+    );
+    if (existing) {
+      return existing;
+    }
+    const company: Company = {
+      id: generateId('comp'),
+      name: cleanName,
+      createdAt: Date.now(),
+    };
+    const nextStore = {
+      history: pushUndo(prev.history, `إضافة شركة "${cleanName}"`, prev.current),
+      current: {
+        ...prev.current,
+        companies: [...prev.current.companies, company],
+      },
+    };
+    storeRef.current = nextStore;
+    persistStoreToStorage(nextStore.current, nextStore.history);
+    markDirtySections(['companies']);
     immediateFlushRef.current = true;
-    setStore((prev) => {
-      const existing = prev.current.companies.find(
-        (c) => c.name.trim().toLowerCase() === cleanName.toLowerCase()
-      );
-      if (existing) {
-        created = existing;
-        return prev;
-      }
-      const company: Company = {
-        id: generateId('comp'),
-        name: cleanName,
-        createdAt: Date.now(),
-      };
-      created = company;
-      return {
-        history: pushUndo(prev.history, `إضافة شركة "${cleanName}"`, prev.current),
-        current: {
-          ...prev.current,
-          companies: [...prev.current.companies, company],
-        },
-      };
-    });
-    return created;
+    setStore(nextStore);
+    return company;
   }, []);
 
   const renameCompany = useCallback((companyId: string, newName: string) => {
@@ -4879,6 +4968,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
         current: nextCurrent,
       };
       storeRef.current = nextStore;
+      markDirtySections(['accountsArchive']);
       persistStoreToStorage(nextCurrent, nextStore.history);
       immediateFlushRef.current = true;
       setStore(nextStore);
@@ -4943,6 +5033,7 @@ export function useHotelStore(options: UseHotelStoreOptions = {}) {
         current: nextCurrent,
       };
       storeRef.current = nextStore;
+      markDirtySections(['accountsArchive', 'deletedArchive']);
       persistStoreToStorage(nextCurrent, nextHistory);
       immediateFlushRef.current = true;
       setStore(nextStore);

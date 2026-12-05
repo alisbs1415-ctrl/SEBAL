@@ -563,14 +563,14 @@ export function RoomsTab({
   );
 
   const existingNumberSet = useMemo(
-    () => new Set(rooms.map((r) => r.number.toUpperCase())),
+    () => new Set(rooms.map((r) => normalizeDigits(r.number).trim().toUpperCase())),
     [rooms]
   );
 
   const activeNumbers =
     inputMode === 'paste'
       ? parsedTypedFromPaste.map((p) => p.number)
-      : inputMode === 'camera' && extractedEntries.length > 0
+      : inputMode === 'camera'
         ? extractedEntries.map((e) => e.number)
         : parsedFromManual;
 
@@ -615,7 +615,11 @@ export function RoomsTab({
     }
 
     // Mode 2: Camera / Image with per-room extracted classification
-    if (inputMode === 'camera' && extractedEntries.length > 0) {
+    if (inputMode === 'camera') {
+      if (extractedEntries.length === 0) {
+        onNotify('يرجى التقاط أو رفع صورة تحتوي على أرقام غرف أولاً.', 'amber');
+        return;
+      }
       const { addedCount, skippedNumbers } = onAddBatchExtractedRooms(
         extractedEntries,
         'available'

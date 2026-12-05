@@ -14,6 +14,9 @@ interface PagesEnv {
   AUTH_USERNAME?: string;
   AUTH_PASSWORD?: string;
   GEMINI_API_KEY?: string;
+  GOOGLE_GEMINI_API_KEY?: string;
+  GOOGLE_API_KEY?: string;
+  API_KEY?: string;
   SEBAL_KV?: KVNamespaceLike;
   [key: string]: unknown;
 }
@@ -50,10 +53,27 @@ const textDecoder = new TextDecoder();
 
 let ephemeralSigningKeyBytes: Uint8Array | null = null;
 
-function getSigningSecretBytes(env?: PagesEnv): Uint8Array {
+async function getSigningSecretBytes(env?: PagesEnv): Promise<Uint8Array> {
   const configured = typeof env?.SESSION_SECRET === 'string' ? env.SESSION_SECRET.trim() : '';
   if (configured.length >= 16) {
     return textEncoder.encode(configured);
+  }
+  const serverSeed = [
+    env?.GEMINI_API_KEY,
+    env?.GOOGLE_GEMINI_API_KEY,
+    env?.GOOGLE_API_KEY,
+    env?.API_KEY,
+    env?.AUTH_PASSWORD,
+  ]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .map((v) => v.trim())
+    .join(':');
+  if (serverSeed) {
+    const digest = await crypto.subtle.digest(
+      'SHA-256',
+      textEncoder.encode(`sebal_pages_session:${serverSeed}`)
+    );
+    return new Uint8Array(digest);
   }
   if (!ephemeralSigningKeyBytes) {
     const bytes = new Uint8Array(32);
@@ -113,7 +133,7 @@ async function safeStringEqual(a: string, b: string): Promise<boolean> {
 
 async function signSessionToken(payload: SessionPayload, env?: PagesEnv): Promise<string> {
   const encoded = toBase64Url(textEncoder.encode(JSON.stringify(payload)));
-  const key = await importHmacKey(getSigningSecretBytes(env));
+  const key = await importHmacKey(await getSigningSecretBytes(env));
   const sigBuf = await crypto.subtle.sign('HMAC', key, textEncoder.encode(encoded));
   const sig = toBase64Url(new Uint8Array(sigBuf));
   return `${encoded}.${sig}`;
@@ -132,7 +152,7 @@ async function verifySessionToken(
   const sigBytes = fromBase64Url(sig);
   if (!sigBytes) return null;
 
-  const key = await importHmacKey(getSigningSecretBytes(env));
+  const key = await importHmacKey(await getSigningSecretBytes(env));
   const sigCopy = new Uint8Array(sigBytes.length);
   sigCopy.set(sigBytes);
   const valid = await crypto.subtle.verify(
@@ -747,12 +767,20 @@ export async function onRequest(context: PagesFunctionContext): Promise<Response
         401
       );
     }
-    const apiKey = typeof env?.GEMINI_API_KEY === 'string' ? env.GEMINI_API_KEY.trim() : '';
+    const apiKey =
+      [
+        env?.GEMINI_API_KEY,
+        env?.GOOGLE_GEMINI_API_KEY,
+        env?.GOOGLE_API_KEY,
+        env?.API_KEY,
+      ]
+        .find((v): v is string => typeof v === 'string' && v.trim().length > 0)
+        ?.trim() || '';
     if (!apiKey) {
       return jsonResponse(
         {
           error:
-            'مفتاح Gemini API غير مضاف في إعدادات Cloudflare Pages (Environment Variables).',
+            'مفتاح Gemini API غير مضاف في لوحة تحكم Cloudflare Pages (Settings ← Variables and Secrets ← أضف GEMINI_API_KEY ثم أعد النشر)، أو استخدم رابط AI Studio لقراءة الصور.',
         },
         503
       );
@@ -786,71 +814,97 @@ export async function onRequest(context: PagesFunctionContext): Promise<Response
     }
 
     try {
-      const geminiRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey,
-          },
-          body: JSON.stringify({
-            systemInstruction: {
-              parts: [
-                {
-                  text:
-                    'أنت خبير فائق الدقة في قراءة الجداول العربية المصورة من الشاشات. ' +
-                    'تتبع محاذاة الصفوف المائلة بصرياً لتطابق كل رقم غرفة مع نوعه الصحيح في نفس الصف دون أي إزاحة صف، وأعد JSON مطابقاً للمخطط فقط.',
-                },
-              ],
+      const requestPayload = JSON.stringify({
+        systemInstruction: {
+          parts: [
+            {
+              text:
+                'أنت خبير فائق الدقة في قراءة الجداول العربية المصورة من الشاشات. ' +
+                'تتبع محاذاة الصفوف المائلة بصرياً لتطابق كل رقم غرفة مع نوعه الصحيح في نفس الصف دون أي إزاحة صف، وأعد JSON مطابقاً للمخطط فقط.',
             },
-            contents: [
+          ],
+        },
+        contents: [
+          {
+            parts: [
               {
-                parts: [
-                  {
-                    inlineData: {
-                      mimeType: safeMime,
-                      data: cleanBase64,
-                    },
-                  },
-                  {
-                    text:
-                      'اقرأ جدول الغرف صفاً بصف: number رقم الغرفة بأرقام إنجليزية، typeLabel (ثلاثي/رباعي/خماسي/سداسي)، type ("3"/"4"/"5"/"6")، وcompanyName إن وجد.',
-                  },
-                ],
+                inlineData: {
+                  mimeType: safeMime,
+                  data: cleanBase64,
+                },
+              },
+              {
+                text:
+                  'اقرأ جدول الغرف صفاً بصف: number رقم الغرفة بأرقام إنجليزية، typeLabel (ثلاثي/رباعي/خماسي/سداسي)، type ("3"/"4"/"5"/"6")، وcompanyName إن وجد.',
               },
             ],
-            generationConfig: {
-              responseMimeType: 'application/json',
-              responseSchema: {
-                type: 'OBJECT',
-                properties: {
-                  companyName: { type: 'STRING' },
-                  rooms: {
-                    type: 'ARRAY',
-                    items: {
-                      type: 'OBJECT',
-                      properties: {
-                        number: { type: 'STRING' },
-                        typeLabel: { type: 'STRING' },
-                        type: { type: 'STRING' },
-                      },
-                      required: ['number', 'typeLabel', 'type'],
-                    },
+          },
+        ],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: 'OBJECT',
+            properties: {
+              companyName: { type: 'STRING' },
+              rooms: {
+                type: 'ARRAY',
+                items: {
+                  type: 'OBJECT',
+                  properties: {
+                    number: { type: 'STRING' },
+                    typeLabel: { type: 'STRING' },
+                    type: { type: 'STRING' },
                   },
-                  notes: { type: 'STRING' },
+                  required: ['number', 'typeLabel', 'type'],
                 },
-                required: ['rooms'],
               },
+              notes: { type: 'STRING' },
             },
-          }),
-        }
-      );
+            required: ['rooms'],
+          },
+        },
+      });
 
-      if (!geminiRes.ok) {
+      const candidateModels = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+      let geminiRes: Response | null = null;
+      for (const model of candidateModels) {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': apiKey,
+            },
+            body: requestPayload,
+          }
+        );
+        geminiRes = res;
+        if (res.ok) break;
+        if (res.status === 400 || res.status === 401 || res.status === 403) {
+          const errText = await res.text().catch(() => '');
+          if (/API_KEY|API key|permission|unauthenticated/i.test(errText)) {
+            return jsonResponse(
+              {
+                error:
+                  'مفتاح Gemini API المضاف في Cloudflare Pages غير صالح أو منتهي — يرجى تحديث GEMINI_API_KEY في إعدادات Cloudflare Pages.',
+              },
+              503
+            );
+          }
+        }
+      }
+
+      if (!geminiRes || !geminiRes.ok) {
+        const status = geminiRes?.status === 429 ? 429 : 503;
         return jsonResponse(
-          { error: 'تعذر تحليل الصورة عبر Gemini API في الوقت الحالي.' },
-          geminiRes.status === 429 ? 429 : 503
+          {
+            error:
+              status === 429
+                ? 'تم الوصول للحد المؤقت لطلبات قراءة الصور، يرجى الانتظار قليلاً ثم إعادة المحاولة.'
+                : 'تشهد خدمة قراءة الصور ضغطاً مؤقتاً حالياً، يرجى الضغط على رفع الصورة مرة أخرى بعد ثوانٍ.',
+          },
+          status
         );
       }
 
@@ -864,11 +918,23 @@ export async function onRequest(context: PagesFunctionContext): Promise<Response
         .replace(/^```(?:json)?\s*/i, '')
         .replace(/\s*```$/i, '')
         .trim();
-      const parsed = JSON.parse(rawText) as {
+      let parsed: {
         companyName?: string;
         rooms?: Array<{ number?: string; typeLabel?: string; type?: string }>;
         notes?: string;
       };
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+        if (!jsonMatch) {
+          return jsonResponse(
+            { error: 'تعذر تحليل الاستجابة من خدمة قراءة الصور. يرجى المحاولة بصورة أوضح.' },
+            502
+          );
+        }
+        parsed = JSON.parse(jsonMatch[0]);
+      }
 
       const seenNumbers = new Set<string>();
       const normalizedRooms = Array.isArray(parsed.rooms)

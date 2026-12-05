@@ -456,7 +456,11 @@ async function startServer() {
       });
     }
     try {
-      const apiKey = process.env.GEMINI_API_KEY;
+      const apiKey =
+        process.env.GEMINI_API_KEY?.trim() ||
+        process.env.GOOGLE_GEMINI_API_KEY?.trim() ||
+        process.env.API_KEY?.trim() ||
+        '';
       if (!apiKey) {
         return res.status(500).json({
           error: 'مفتاح Gemini API غير مهيأ على الخادم. يرجى التحقق من إعدادات المفاتيح (Secrets).',
