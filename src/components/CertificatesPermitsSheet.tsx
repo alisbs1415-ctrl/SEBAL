@@ -1,14 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
-import { Award, ImageOff, Printer } from 'lucide-react';
+import { Award, ImageIcon, ImageOff, Printer } from 'lucide-react';
 import type { CertificatePermitItem } from '../types/hotel';
 import { trimImageDataUrlWhiteBorders } from '../utils/roomHelpers';
+import {
+  DEFAULT_IMAGE_TRANSFORM,
+  type ImageTransformState,
+  TemplateImageZoomEditor,
+  isTransformModified,
+  renderTransformedTemplateImageDataUrl,
+} from './TemplateImageZoomEditor';
 
 interface CertificatesPermitsSheetProps {
   certificates: CertificatePermitItem[];
   activeCertId: string;
   templateImages?: Record<string, string>;
+  isGuest?: boolean;
   onSelectCert: (certId: string) => void;
+  onSaveAdjustedImage?: (certId: string, title: string, nextDataUrl: string) => void;
   onPrint?: () => void;
+  onLivePrintUrlChange?: (certId: string, printUrl: string) => void;
 }
 
 function useTrimmedCertificateImage(imageUrl?: string): string {
@@ -37,13 +47,70 @@ export function CertificatesPermitsSheet({
   certificates,
   activeCertId,
   templateImages = {},
+  isGuest,
   onSelectCert,
+  onSaveAdjustedImage,
   onPrint,
+  onLivePrintUrlChange,
 }: CertificatesPermitsSheetProps) {
   const activeCert =
     certificates.find((c) => c.id === activeCertId) || certificates[0] || null;
   const rawImageUrl = activeCert ? templateImages[`cert:${activeCert.id}`] || '' : '';
   const activeImageUrl = useTrimmedCertificateImage(rawImageUrl);
+
+  const [transform, setTransform] = useState<ImageTransformState>(DEFAULT_IMAGE_TRANSFORM);
+
+  useEffect(() => {
+    setTransform(DEFAULT_IMAGE_TRANSFORM);
+  }, [activeCert?.id, rawImageUrl]);
+
+  useEffect(() => {
+    if (!activeCert || !onLivePrintUrlChange) return;
+    if (!activeImageUrl) {
+      onLivePrintUrlChange(activeCert.id, '');
+      return;
+    }
+    if (!isTransformModified(transform)) {
+      onLivePrintUrlChange(activeCert.id, activeImageUrl);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void renderTransformedTemplateImageDataUrl(activeImageUrl, transform)
+        .then((baked) => {
+          if (!cancelled) {
+            onLivePrintUrlChange(activeCert.id, baked);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            onLivePrintUrlChange(activeCert.id, activeImageUrl);
+          }
+        });
+    }, 140);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [activeCert, activeImageUrl, transform, onLivePrintUrlChange]);
+
+  const handlePrintClick = async () => {
+    if (activeCert && activeImageUrl && isTransformModified(transform) && onLivePrintUrlChange) {
+      try {
+        const baked = await renderTransformedTemplateImageDataUrl(activeImageUrl, transform);
+        onLivePrintUrlChange(activeCert.id, baked);
+        await new Promise((r) => window.setTimeout(r, 40));
+      } catch {
+        // print current image if canvas bake fails
+      }
+    }
+    if (onPrint) {
+      onPrint();
+    } else {
+      window.focus();
+      window.print();
+    }
+  };
 
   return (
     <div dir="rtl" className="space-y-4">
@@ -79,29 +146,38 @@ export function CertificatesPermitsSheet({
         )}
       </div>
 
-      {/* Active Certificate / Permit Card */}
+      {/* Active Certificate / Permit Card arranged like Leave Request (CustomTemplateSheetView) */}
       {activeCert && (
         <div className="rounded-2xl overflow-hidden border border-white/15 bg-[#141918] p-3 sm:p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-white/10">
-            <h2 className="text-base sm:text-lg font-extrabold text-white flex items-center gap-2">
-              <Award className="w-5 h-5 text-[#4BB5A9] shrink-0" />
-              <span>{activeCert.title}</span>
-            </h2>
-            <span className="text-[11px] font-bold text-slate-400">
-              الشهادات والتصاريح · عرض وطباعة مباشرة
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
+            <div className="flex items-center gap-2 min-w-0">
+              <ImageIcon className="w-4 h-4 text-[#4BB5A9] shrink-0" />
+              <span className="text-xs sm:text-sm font-extrabold text-white truncate">
+                {activeCert.title}
+              </span>
+            </div>
+            <span className="px-2.5 py-1 rounded-lg bg-[#0E7480]/25 border border-[#4BB5A9]/35 text-[11px] font-bold text-[#4BB5A9]">
+              {activeImageUrl
+                ? 'نموذج مخصص من الإعدادات'
+                : 'الشهادات والتصاريح · عرض وطباعة مباشرة'}
             </span>
           </div>
 
           {activeImageUrl ? (
-            <div className="flex justify-center">
-              <div className="w-full max-w-[780px] rounded-xl overflow-hidden shadow-md">
-                <img
-                  src={activeImageUrl}
-                  alt={activeCert.title}
-                  className="w-full h-auto block"
-                />
-              </div>
-            </div>
+            <TemplateImageZoomEditor
+              imageUrl={activeImageUrl}
+              alt={activeCert.title}
+              maxWidthClass="max-w-[820px]"
+              transform={transform}
+              onChangeTransform={setTransform}
+              canSave={!isGuest && Boolean(onSaveAdjustedImage)}
+              onSaveBakedImage={
+                onSaveAdjustedImage
+                  ? (nextUrl) =>
+                      onSaveAdjustedImage(activeCert.id, activeCert.title, nextUrl)
+                  : undefined
+              }
+            />
           ) : (
             <div className="rounded-xl border border-dashed border-white/15 bg-[#0B1211] py-12 px-4 text-center space-y-2.5">
               <ImageOff className="w-9 h-9 text-slate-500 mx-auto" />
@@ -124,14 +200,7 @@ export function CertificatesPermitsSheet({
       <button
         type="button"
         disabled={!activeImageUrl}
-        onClick={() => {
-          if (onPrint) {
-            onPrint();
-          } else {
-            window.focus();
-            window.print();
-          }
-        }}
+        onClick={() => void handlePrintClick()}
         className="w-full min-h-[48px] px-5 py-3 rounded-full bg-sky-600/20 hover:bg-sky-600/30 disabled:opacity-45 disabled:pointer-events-none border border-sky-400/45 text-sky-200 text-sm font-bold flex items-center justify-center gap-2 transition-colors"
       >
         <Printer className="w-4 h-4 text-sky-300 shrink-0" />

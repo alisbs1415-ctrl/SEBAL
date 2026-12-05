@@ -35,6 +35,7 @@ interface TablesTabProps {
   onClearTable: (target: 'available' | 'departed' | string) => void;
   onDeleteCompany: (companyId: string) => void;
   onDeleteCompanyPermanently: (companyId: string) => void;
+  onResetDistributions?: () => void;
   onMoveRooms: (roomIds: string[], targetStatus: RoomStatus, companyId?: string) => void;
   onToggleRoomsKey: (roomIds: string[]) => boolean;
   onNotify: (text: string, tone?: 'teal' | 'sky' | 'red' | 'amber') => void;
@@ -61,6 +62,7 @@ export function TablesTab({
   onClearTable,
   onDeleteCompany,
   onDeleteCompanyPermanently,
+  onResetDistributions,
   onMoveRooms,
   onToggleRoomsKey,
   onNotify,
@@ -82,8 +84,8 @@ export function TablesTab({
   const [selectedRoomIdsByTable, setSelectedRoomIdsByTable] = useState<Record<string, string[]>>({});
   const [transferPickerTableKey, setTransferPickerTableKey] = useState<string | null>(null);
 
-  // Company click action modal (حذف نهائي أو حذف وإرجاع إلى المتاح)
-  const [companyActionTarget, setCompanyActionTarget] = useState<Company | null>(null);
+  // Inline action dropdown right below table name (تظهر تحت اسم الجدول وتختفي عند الضغط مرة أخرى)
+  const [activeHeaderMenuKey, setActiveHeaderMenuKey] = useState<string | null>(null);
 
   const allAvailableRooms = useMemo(
     () => rooms.filter((r) => r.status === 'available'),
@@ -316,20 +318,19 @@ export function TablesTab({
                   <div className="bg-[#49B3A7] px-4 sm:px-5 py-3.5 flex items-center justify-between gap-2">
                     {/* Right side (RTL start): Title | Room Count Pill */}
                     <div className="flex items-center gap-2.5 min-w-0">
-                      {companyObj ? (
-                        <button
-                          type="button"
-                          onClick={() => setCompanyActionTarget(companyObj)}
-                          className="text-base sm:text-xl font-bold text-white hover:underline underline-offset-4 truncate text-right"
-                          title="اضغط لخيارات حذف الشركة"
-                        >
-                          {table.title}
-                        </button>
-                      ) : (
-                        <h2 className="text-base sm:text-xl font-bold text-white truncate">
-                          {table.title}
-                        </h2>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setActiveHeaderMenuKey((prev) =>
+                            prev === table.key ? null : table.key
+                          )
+                        }
+                        aria-expanded={activeHeaderMenuKey === table.key}
+                        className="text-base sm:text-xl font-bold text-white hover:underline underline-offset-4 truncate text-right flex items-center gap-1.5"
+                        title="اضغط لإظهار أو إخفاء خيارات الجدول"
+                      >
+                        <span className="truncate">{table.title}</span>
+                      </button>
 
                       <span className="w-px h-5 bg-white/45 shrink-0" aria-hidden="true" />
 
@@ -378,6 +379,147 @@ export function TablesTab({
                       </button>
                     </div>
                   </div>
+
+                  {/* Inline Action Bar directly under the table name (no full-screen modal) */}
+                  {activeHeaderMenuKey === table.key && (
+                    <div className="px-4 py-3 bg-[#0E1B1A] border-b border-[#49B3A7]/35 flex flex-wrap items-center gap-2">
+                      {companyObj ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onDeleteCompany(companyObj.id);
+                              onNotify(
+                                `تم حذف "${companyObj.name}" وإرجاع غرفها إلى المتاح`,
+                                'teal'
+                              );
+                              setActiveHeaderMenuKey(null);
+                            }}
+                            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-teal-600/20 hover:bg-teal-600/30 border border-teal-500/40 text-teal-200 text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                          >
+                            <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" />
+                            <span>حذف وإرجاع إلى المتاح</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onDeleteCompanyPermanently(companyObj.id);
+                              onNotify(
+                                `تم حذف "${companyObj.name}" وجميع غرفها نهائياً`,
+                                'red'
+                              );
+                              setActiveHeaderMenuKey(null);
+                            }}
+                            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-rose-200 text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>حذف</span>
+                          </button>
+                        </>
+                      ) : table.target === 'available' ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nonAvailableIds = rooms
+                                .filter((r) => r.status !== 'available')
+                                .map((r) => r.id);
+                              const keyedAvailableIds = rooms
+                                .filter((r) => r.status === 'available' && r.hasKey)
+                                .map((r) => r.id);
+                              if (companies.length > 0 && onResetDistributions) {
+                                onResetDistributions();
+                              }
+                              const departedIds = rooms
+                                .filter((r) => r.status === 'departed')
+                                .map((r) => r.id);
+                              if (departedIds.length > 0) {
+                                onMoveRooms(departedIds, 'available');
+                              }
+                              if (keyedAvailableIds.length > 0) {
+                                onToggleRoomsKey(keyedAvailableIds);
+                              }
+                              if (
+                                companies.length > 0 ||
+                                nonAvailableIds.length > 0 ||
+                                keyedAvailableIds.length > 0
+                              ) {
+                                onNotify('تم حذف التوزيعات وإرجاع جميع الغرف إلى المتاح', 'teal');
+                              } else {
+                                onNotify('جميع الغرف في المتاح بالفعل.', 'sky');
+                              }
+                              setActiveHeaderMenuKey(null);
+                            }}
+                            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-teal-600/20 hover:bg-teal-600/30 border border-teal-500/40 text-teal-200 text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                          >
+                            <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" />
+                            <span>حذف وإرجاع إلى المتاح</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClearTable('available');
+                              onNotify('تم حذف الغرف المتاحة بالكامل.', 'red');
+                              setActiveHeaderMenuKey(null);
+                            }}
+                            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-rose-200 text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>حذف</span>
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const departedIds = rooms
+                                .filter((r) => r.status === 'departed')
+                                .map((r) => r.id);
+                              const keyedIds = rooms
+                                .filter((r) => r.hasKey)
+                                .map((r) => r.id);
+                              if (departedIds.length > 0) {
+                                onMoveRooms(departedIds, 'available');
+                              }
+                              if (keyedIds.length > 0) {
+                                onToggleRoomsKey(keyedIds);
+                              }
+                              onNotify('تم إرجاع الغرف غير المتاحة إلى المتاح.', 'teal');
+                              setActiveHeaderMenuKey(null);
+                            }}
+                            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-teal-600/20 hover:bg-teal-600/30 border border-teal-500/40 text-teal-200 text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                          >
+                            <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" />
+                            <span>حذف وإرجاع إلى المتاح</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClearTable('departed');
+                              onNotify('تم حذف الغرف غير المتاحة.', 'red');
+                              setActiveHeaderMenuKey(null);
+                            }}
+                            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-rose-200 text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>حذف</span>
+                          </button>
+                        </>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setActiveHeaderMenuKey(null)}
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-slate-200 text-xs font-semibold transition-colors whitespace-nowrap"
+                      >
+                        إلغاء
+                      </button>
+                    </div>
+                  )}
 
                   {/* Active Floor Filter Strip (shows when a floor 1..10 is selected) */}
                   {!isCollapsed && activeFloor !== null && (
@@ -770,81 +912,6 @@ export function TablesTab({
                   );
                 })}
               </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Company Name Click Modal: حذف نهائي أو حذف وإرجاع إلى المتاح */}
-      {companyActionTarget && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm p-0 sm:p-4 print:hidden"
-          onClick={() => setCompanyActionTarget(null)}
-          role="dialog"
-          aria-modal="true"
-        >
-          <div
-            className="w-full sm:max-w-md bg-[#121C1B] border border-white/10 rounded-t-3xl sm:rounded-2xl p-6 shadow-2xl space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-3">
-              <h3 className="text-lg font-bold text-white">
-                إدارة شركة "{companyActionTarget.name}"
-              </h3>
-              <button
-                type="button"
-                onClick={() => setCompanyActionTarget(null)}
-                className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/5"
-                aria-label="إغلاق"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <p className="text-xs text-slate-300 leading-relaxed">
-              اختر طريقة حذف الشركة أو التعامل مع غرفها الموزعة:
-            </p>
-
-            <div className="space-y-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  onDeleteCompany(companyActionTarget.id);
-                  onNotify(
-                    `تم حذف "${companyActionTarget.name}" وإرجاع غرفها إلى المتاح`,
-                    'teal'
-                  );
-                  setCompanyActionTarget(null);
-                }}
-                className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-teal-600/20 hover:bg-teal-600/30 border border-teal-500/40 text-teal-200 text-sm font-bold flex items-center justify-between gap-2 transition-colors"
-              >
-                <span>حذف وإرجاع إلى المتاح</span>
-                <ArrowRightLeft className="w-4 h-4 shrink-0" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  onDeleteCompanyPermanently(companyActionTarget.id);
-                  onNotify(
-                    `تم حذف "${companyActionTarget.name}" وجميع غرفها نهائياً`,
-                    'red'
-                  );
-                  setCompanyActionTarget(null);
-                }}
-                className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-rose-200 text-sm font-bold flex items-center justify-between gap-2 transition-colors"
-              >
-                <span>حذف نهائي</span>
-                <Trash2 className="w-4 h-4 shrink-0" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setCompanyActionTarget(null)}
-                className="w-full min-h-[44px] px-4 py-2 rounded-xl border border-white/10 text-slate-300 hover:bg-white/5 text-xs font-semibold transition-colors"
-              >
-                إلغاء
-              </button>
             </div>
           </div>
         </div>

@@ -28,6 +28,7 @@ import {
   prepareTemplateImageDataUrl,
   prepareTemplatePdfDataUrl,
 } from '../utils/roomHelpers';
+import { TemplateImageZoomEditor } from './TemplateImageZoomEditor';
 
 interface SettingsTemplatesModalProps {
   isOpen: boolean;
@@ -676,15 +677,21 @@ export function SettingsTemplatesModal({
                   </div>
 
                   {activeCustomUrl ? (
-                    <div className="flex items-center justify-center">
-                      <div className="w-fit max-w-full rounded-xl overflow-hidden bg-white border border-white/20 shadow-lg">
-                        <img
-                          src={activeCustomUrl}
-                          alt={activeTarget.label}
-                          className="max-h-96 w-auto max-w-full block"
-                        />
-                      </div>
-                    </div>
+                    <TemplateImageZoomEditor
+                      imageUrl={activeCustomUrl}
+                      alt={activeTarget.label}
+                      maxWidthClass="max-w-[820px]"
+                      maxHeightClass="max-h-96"
+                      compact
+                      canSave={!isGuest}
+                      onSaveBakedImage={(nextUrl) => {
+                        onSetTemplateImage(activeTarget.key, activeTarget.label, nextUrl);
+                        onNotify(
+                          `تم حفظ مقاس وزاوية صورة "${activeTarget.label}" بنجاح.`,
+                          'teal'
+                        );
+                      }}
+                    />
                   ) : (
                     <div className="rounded-xl border border-dashed border-white/15 bg-[#121C1B] py-8 px-4 text-center space-y-1.5">
                       <p className="text-xs sm:text-sm font-bold text-slate-200">

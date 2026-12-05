@@ -866,29 +866,27 @@ export function AccountsSheet({
 
   return (
     <div className="space-y-3.5">
-      {/* Clear button matching Vault tab (rendered in side panel on Laptop mode) */}
-      {!isLaptop && (
-        <button
-          type="button"
-          onClick={onRequestClear}
-          disabled={!hasAnyValue}
-          className="w-full min-h-[48px] px-5 py-3 rounded-full bg-[#222424] hover:bg-[#2B2D2D] disabled:opacity-50 disabled:pointer-events-none text-rose-300 text-sm font-bold flex items-center justify-center gap-2 transition-colors print:hidden"
-        >
-          <Trash2 className="w-4 h-4 text-rose-400" />
-          <span>مسح جدول جرد الخزنة بالكامل</span>
-        </button>
-      )}
-
       {/* Single Unified Spreadsheet Card */}
       <div
         className={`rounded-2xl overflow-hidden border ${
           isLaptop ? 'border-white/10 bg-[#151F28] shadow-xl' : 'border-white/15 bg-[#141918]'
         }`}
       >
-        {/* Top Action Bar with Archive button right next to Print (both Mobile & Laptop) */}
-        <div className="px-4 py-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-2.5 print:hidden">
-          <h2 className="text-base sm:text-lg font-bold text-teal-400">جرد الخزنة</h2>
-          <div className="flex items-center gap-2">
+        {/* Top Action Bar: Title (right) | Clear Vault (center) | Archive & Print (left) */}
+        <div className="px-3 sm:px-4 py-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-2 print:hidden">
+          <h2 className="text-base sm:text-lg font-bold text-teal-400 shrink-0">جرد الخزنة</h2>
+
+          <button
+            type="button"
+            onClick={onRequestClear}
+            disabled={!hasAnyValue}
+            className="min-h-[36px] px-3 sm:px-3.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 disabled:opacity-45 disabled:pointer-events-none border border-rose-500/35 text-rose-300 text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+          >
+            <Trash2 className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+            <span>مسح جرد الخزنه كامل</span>
+          </button>
+
+          <div className="flex items-center gap-2 shrink-0">
             {onOpenArchive && (
               <button
                 type="button"

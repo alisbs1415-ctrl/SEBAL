@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Banknote,
   Camera,
@@ -231,6 +231,8 @@ interface RoomsTabProps {
     status: RoomStatus,
     companyId?: string
   ) => { addedCount: number; skippedNumbers: string[] };
+  onResetAllRooms?: () => void;
+  onSetTemplateImage?: (templateKey: string, templateLabel: string, imageUrl: string) => void;
   onNotify: (text: string, tone?: 'teal' | 'sky' | 'red' | 'amber') => void;
 }
 
@@ -409,6 +411,8 @@ export function RoomsTab({
   onDeleteCustodyRecord,
   onAddRooms,
   onAddBatchExtractedRooms,
+  onResetAllRooms,
+  onSetTemplateImage,
   onNotify,
 }: RoomsTabProps) {
   const [internalFinanceTab, setInternalFinanceTab] = useState<FinanceTab>('accounts');
@@ -422,6 +426,7 @@ export function RoomsTab({
   const setCroquisMode = onChangeCroquisMode ?? setInternalCroquisMode;
   const isLaptop = layoutMode === 'laptop';
   const [confirmClearAccounts, setConfirmClearAccounts] = useState(false);
+  const [confirmResetAllRooms, setConfirmResetAllRooms] = useState(false);
   const [confirmClearLeave, setConfirmClearLeave] = useState(false);
   const [confirmClearPurchase, setConfirmClearPurchase] = useState(false);
   const [confirmClearWork, setConfirmClearWork] = useState(false);
@@ -440,6 +445,11 @@ export function RoomsTab({
   const [custodyArchiveOpen, setCustodyArchiveOpen] = useState(false);
   const [deletedLogModalOpen, setDeletedLogModalOpen] = useState(false);
   const [activeCertId, setActiveCertId] = useState('');
+  const [certPrintUrls, setCertPrintUrls] = useState<Record<string, string>>({});
+
+  const handleCertLivePrintUrlChange = useCallback((certId: string, printUrl: string) => {
+    setCertPrintUrls((prev) => (prev[certId] === printUrl ? prev : { ...prev, [certId]: printUrl }));
+  }, []);
 
   const effectiveCertId = useMemo(() => {
     if (activeCertId && certificates.some((c) => c.id === activeCertId)) {
@@ -1140,7 +1150,13 @@ export function RoomsTab({
         certificates={certificates}
         activeCertId={effectiveCertId}
         templateImages={templateImages}
+        isGuest={isGuest}
         onSelectCert={setActiveCertId}
+        onSaveAdjustedImage={(certId, title, nextUrl) => {
+          onSetTemplateImage?.(`cert:${certId}`, `الشهادات والتصاريح · ${title}`, nextUrl);
+          onNotify(`تم حفظ مقاس وزاوية صورة "${title}" بنجاح.`, 'teal');
+        }}
+        onLivePrintUrlChange={handleCertLivePrintUrlChange}
         onPrint={() => {
           window.focus();
           window.print();
@@ -1609,12 +1625,12 @@ export function RoomsTab({
                 {activeFinanceTab === 'accounts' && (
                   <button
                     type="button"
-                    onClick={() => setConfirmClearAccounts(true)}
-                    disabled={!hasAccountsValue}
+                    onClick={() => setConfirmResetAllRooms(true)}
+                    disabled={rooms.length === 0 || Boolean(isGuest)}
                     className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#3B1B21] hover:bg-[#4A2229] disabled:opacity-50 disabled:pointer-events-none border border-rose-500/35 text-rose-300 text-sm font-bold flex items-center justify-center gap-2 transition-colors"
                   >
                     <Trash2 className="w-4 h-4 text-rose-400 shrink-0" />
-                    <span>مسح جدول جرد الخزنة بالكامل</span>
+                    <span>مسح جميع الغرف</span>
                   </button>
                 )}
 
@@ -1829,6 +1845,16 @@ export function RoomsTab({
             {/* Bottom Section: Add / Manual Rooms (shown ONLY in جرد الخزنة و اضافة غرف) */}
             {activeFinanceTab === 'accounts' && (
               <section className="space-y-5">
+                <button
+                  type="button"
+                  onClick={() => setConfirmResetAllRooms(true)}
+                  disabled={rooms.length === 0 || Boolean(isGuest)}
+                  className="w-full min-h-[48px] px-5 py-3 rounded-full bg-[#222424] hover:bg-[#2B2D2D] disabled:opacity-50 disabled:pointer-events-none text-rose-300 text-sm font-bold flex items-center justify-center gap-2 transition-colors print:hidden"
+                >
+                  <Trash2 className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span>مسح جميع الغرف</span>
+                </button>
+
                 {manualEntryCard}
 
                 {/* Quick Counters Below Entry */}
@@ -1888,6 +1914,18 @@ export function RoomsTab({
             onNotify('تم مسح جدول جرد الخزنة بالكامل.', 'amber');
           }}
           onCancel={() => setConfirmClearAccounts(false)}
+        />
+
+        <ConfirmModal
+          isOpen={confirmResetAllRooms}
+          title="مسح جميع الغرف"
+          description="سيتم حذف جميع الغرف (المتاحة والموزعة وغير المتاحة) والتوزيعات مع حفظ نسخة في الأرشيف والسجل. هل تريد المتابعة؟"
+          confirmLabel="نعم، مسح جميع الغرف"
+          onConfirm={() => {
+            onResetAllRooms?.();
+            onNotify('تم مسح جميع الغرف والتوزيعات بنجاح.', 'amber');
+          }}
+          onCancel={() => setConfirmResetAllRooms(false)}
         />
 
         <ConfirmModal
@@ -2186,7 +2224,10 @@ export function RoomsTab({
           <CertificatesPermitsPrintSheet
             title={activeCertificate?.title || 'الشهادات والتصاريح'}
             imageUrl={
-              activeCertificate ? templateImages[`cert:${activeCertificate.id}`] : undefined
+              activeCertificate
+                ? certPrintUrls[activeCertificate.id] ||
+                  templateImages[`cert:${activeCertificate.id}`]
+                : undefined
             }
           />
         ) : activeFinanceTab === 'manager' && isManagerUnlocked ? (

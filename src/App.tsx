@@ -747,6 +747,20 @@ export default function App() {
               }
               return addBatchExtractedRooms(entries, status, cid);
             }}
+            onResetAllRooms={() => {
+              if (isGuest) {
+                notifyGuestBlocked();
+                return;
+              }
+              resetAll();
+            }}
+            onSetTemplateImage={(key, label, url) => {
+              if (isGuest) {
+                notifyGuestBlocked();
+                return;
+              }
+              setTemplateImage(key, label, url);
+            }}
             onNotify={notify}
           />
         )}
@@ -828,6 +842,13 @@ export default function App() {
                 return;
               }
               deleteCompanyPermanently(cid);
+            }}
+            onResetDistributions={() => {
+              if (isGuest) {
+                notifyGuestBlocked();
+                return;
+              }
+              resetDistributions();
             }}
             onMoveRooms={(ids, status, cid) => {
               if (isGuest) {
