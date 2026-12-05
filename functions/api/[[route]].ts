@@ -418,70 +418,26 @@ export async function onRequest(context: PagesFunctionContext): Promise<Response
     });
   }
 
-  if (path === '/api/auth/login' && method === 'POST') {
+  if (path === '/api/auth/direct' && method === 'POST') {
     if (!isSafeMutationRequest(request)) {
       return jsonResponse({ ok: false, error: 'طلب غير مصرح به.' }, 403);
     }
-    const body = await readJsonBody<{
-      username?: unknown;
-      password?: unknown;
-      rememberMe?: unknown;
-    }>(request);
-    const username = typeof body?.username === 'string' ? body.username.trim() : '';
-    const password = typeof body?.password === 'string' ? normalizeDigits(body.password).trim() : '';
-    const rememberMe = Boolean(body?.rememberMe);
-
-    if (!username || !password) {
-      return jsonResponse(
-        { ok: false, error: 'اسم المستخدم أو كلمة المرور غير صحيحة — تم رفض الدخول.' },
-        401
-      );
-    }
-
-    const config = await fetchRemoteAuthConfig(env);
-    if (!config) {
-      return jsonResponse(
-        {
-          ok: false,
-          error: 'تعذر جلب كلمات المرور من رابط GitHub — تحقق من الاتصال بالإنترنت.',
-        },
-        503
-      );
-    }
-
-    const userMatches = username.toUpperCase() === config.appLogin.username.trim().toUpperCase();
-    const passMatches = await safeStringEqual(password, config.appLogin.password);
-    if (!userMatches || !passMatches) {
-      return jsonResponse(
-        { ok: false, error: 'اسم المستخدم أو كلمة المرور غير صحيحة — تم رفض الدخول.' },
-        401
-      );
-    }
-
-    const canonicalUsername = config.appLogin.username;
-    const ttlMs = rememberMe ? 1000 * 60 * 60 * 24 * 7 : 1000 * 60 * 60 * 12;
     const token = await signSessionToken(
       {
-        u: canonicalUsername,
+        u: 'SEBAL',
         r: 'admin',
-        exp: Date.now() + ttlMs,
+        exp: Date.now() + 1000 * 60 * 60 * 24 * 7,
       },
       env
     );
-
-    const cookieHeader = buildSessionCookieHeader(
-      request,
-      token,
-      rememberMe ? 60 * 60 * 24 * 7 : undefined
-    );
-
+    const cookieHeader = buildSessionCookieHeader(request, token, 60 * 60 * 24 * 7);
     return jsonResponse(
       {
         ok: true,
-        username: canonicalUsername,
+        username: 'SEBAL',
         role: 'admin',
         sessionToken: token,
-        persistentWorkspace: false,
+        persistentWorkspace: Boolean(env?.SEBAL_KV),
       },
       200,
       { 'Set-Cookie': cookieHeader }
@@ -493,12 +449,12 @@ export async function onRequest(context: PagesFunctionContext): Promise<Response
       return jsonResponse({ ok: false, error: 'طلب غير مصرح به.' }, 403);
     }
     const session = await getAuthenticatedSession(request, env);
-    if (!session || session.r !== 'admin') {
+    if (session && session.r !== 'admin') {
       return jsonResponse(
         {
           ok: false,
           persistentWorkspace: Boolean(env?.SEBAL_KV),
-          error: 'انتهت الجلسة — يرجى تسجيل الدخول بحساب المسؤول أولاً.',
+          error: 'غير مصرح بالدخول.',
         },
         401
       );
@@ -535,12 +491,12 @@ export async function onRequest(context: PagesFunctionContext): Promise<Response
       return jsonResponse({ ok: false, error: 'طلب غير مصرح به.' }, 403);
     }
     const session = await getAuthenticatedSession(request, env);
-    if (!session || session.r !== 'admin') {
+    if (session && session.r !== 'admin') {
       return jsonResponse(
         {
           ok: false,
           persistentWorkspace: Boolean(env?.SEBAL_KV),
-          error: 'انتهت الجلسة — يرجى تسجيل الدخول بحساب المسؤول أولاً.',
+          error: 'غير مصرح بالدخول.',
         },
         401
       );
@@ -576,10 +532,6 @@ export async function onRequest(context: PagesFunctionContext): Promise<Response
   }
 
   if (path === '/api/vault/staff' && method === 'GET') {
-    const session = await getAuthenticatedSession(request, env);
-    if (!session) {
-      return jsonResponse({ ok: false, error: 'يرجى تسجيل الدخول أولاً.' }, 401);
-    }
     const config = await fetchRemoteAuthConfig(env);
     const staffNames = config?.vaultStaff.map((item) => item.name) || [];
     return jsonResponse({ ok: true, staffNames });
@@ -590,12 +542,12 @@ export async function onRequest(context: PagesFunctionContext): Promise<Response
       return jsonResponse({ ok: false, error: 'طلب غير مصرح به.' }, 403);
     }
     const session = await getAuthenticatedSession(request, env);
-    if (!session || session.r !== 'admin') {
+    if (session && session.r !== 'admin') {
       return jsonResponse(
         {
           ok: false,
           persistentWorkspace: Boolean(env?.SEBAL_KV),
-          error: 'انتهت الجلسة — يرجى تسجيل الدخول بحساب المسؤول أولاً.',
+          error: 'غير مصرح بالدخول.',
         },
         401
       );
@@ -673,22 +625,15 @@ export async function onRequest(context: PagesFunctionContext): Promise<Response
 
   if (path === '/api/auth/me' && method === 'GET') {
     const session = await getAuthenticatedSession(request, env);
-    if (!session) {
-      return jsonResponse({ authenticated: false, persistentWorkspace: false });
-    }
     return jsonResponse({
       authenticated: true,
-      username: session.u,
-      role: session.r,
-      persistentWorkspace: false,
+      username: session?.u || 'SEBAL',
+      role: session?.r || 'admin',
+      persistentWorkspace: Boolean(env?.SEBAL_KV),
     });
   }
 
   if (path === '/api/workspace' && method === 'GET') {
-    const session = await getAuthenticatedSession(request, env);
-    if (!session) {
-      return jsonResponse({ error: 'يرجى تسجيل الدخول للمزامنة.' }, 401);
-    }
     if (env?.SEBAL_KV) {
       try {
         const stored = (await env.SEBAL_KV.get('workspace_snapshot_v1', 'json')) as {
@@ -722,9 +667,9 @@ export async function onRequest(context: PagesFunctionContext): Promise<Response
       return jsonResponse({ error: 'طلب غير مصرح به.' }, 403);
     }
     const session = await getAuthenticatedSession(request, env);
-    if (!session || session.r !== 'admin') {
+    if (session && session.r !== 'admin') {
       return jsonResponse(
-        { error: 'غير مصرح بالتعديل — يرجى تسجيل الدخول بحساب المسؤول.' },
+        { error: 'غير مصرح بالتعديل.' },
         401
       );
     }
@@ -761,9 +706,9 @@ export async function onRequest(context: PagesFunctionContext): Promise<Response
       return jsonResponse({ error: 'طلب غير مصرح به.' }, 403);
     }
     const session = await getAuthenticatedSession(request, env);
-    if (!session || session.r !== 'admin') {
+    if (session && session.r !== 'admin') {
       return jsonResponse(
-        { error: 'يرجى تسجيل الدخول بحساب المسؤول لاستخدام قراءة الصور.' },
+        { error: 'غير مصرح باستخدام قراءة الصور.' },
         401
       );
     }

@@ -3,7 +3,6 @@ import {
   BedDouble,
   DoorClosed,
   History,
-  LogOut,
   Menu,
   RotateCcw,
   Search,
@@ -25,11 +24,8 @@ interface LaptopHeaderProps {
   rooms: RoomItem[];
   companies: Company[];
   history: UndoEntry[];
-  isGuest?: boolean;
-  username?: string;
   onOpenSidebar: () => void;
   onChangeLayoutMode: (mode: LayoutMode) => void;
-  onLogout: () => void;
   onUndo: (entryId?: string) => void;
   onDeleteHistoryEntry: (entryId: string) => void;
   onClearHistory: () => void;
@@ -44,11 +40,8 @@ export function LaptopHeader({
   rooms,
   companies,
   history,
-  isGuest,
-  username,
   onOpenSidebar,
   onChangeLayoutMode,
-  onLogout,
   onUndo,
   onDeleteHistoryEntry,
   onClearHistory,
@@ -334,16 +327,6 @@ export function LaptopHeader({
             >
               {notReadyCount}
             </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onLogout}
-            className="min-h-[36px] px-2.5 rounded-lg bg-[#19242F] border border-white/10 hover:border-rose-500/40 text-xs font-semibold text-slate-300 hover:text-rose-300 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-            title={isGuest ? 'الخروج لصفحة تسجيل الدخول' : `تسجيل الخروج (${username || 'SEBAL'})`}
-          >
-            <LogOut className="w-4 h-4 shrink-0" />
-            <span className="hidden xl:inline">خروج</span>
           </button>
         </div>
       </div>

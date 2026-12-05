@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BedDouble, DoorClosed, History, LogOut, RotateCcw, Trash2 } from 'lucide-react';
+import { BedDouble, DoorClosed, History, RotateCcw, Trash2 } from 'lucide-react';
 import type { LayoutMode, TabId, UndoEntry } from '../types/hotel';
 import { LayoutModeSwitcher } from './LayoutModeSwitcher';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -10,10 +10,7 @@ interface TopBarProps {
   availableCount: number;
   notReadyCount: number;
   history: UndoEntry[];
-  isGuest?: boolean;
-  username?: string;
   onChangeLayoutMode: (mode: LayoutMode) => void;
-  onLogout: () => void;
   onUndo: (entryId?: string) => void;
   onDeleteHistoryEntry: (entryId: string) => void;
   onClearHistory: () => void;
@@ -33,10 +30,7 @@ export function TopBar({
   availableCount,
   notReadyCount,
   history,
-  isGuest,
-  username,
   onChangeLayoutMode,
-  onLogout,
   onUndo,
   onDeleteHistoryEntry,
   onClearHistory,
@@ -214,16 +208,6 @@ export function TopBar({
             >
               {notReadyCount}
             </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onLogout}
-            className="min-h-[38px] px-2.5 rounded-lg bg-[#121C1B] border border-white/10 hover:border-rose-500/40 text-xs font-semibold text-slate-300 hover:text-rose-300 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-            title={isGuest ? 'الخروج لصفحة تسجيل الدخول' : `تسجيل الخروج (${username || 'SEBAL'})`}
-          >
-            <LogOut className="w-4 h-4 shrink-0" />
-            <span className="hidden md:inline">خروج</span>
           </button>
         </div>
       </div>

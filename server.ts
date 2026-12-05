@@ -13,7 +13,6 @@ import {
 } from './server/workspaceStore.ts';
 import {
   getVaultStaffNames,
-  verifyAppCredentials,
   verifyManagerPinRemote,
   verifyTemplatesPinRemote,
   verifyVaultStaffPassword,
@@ -120,6 +119,16 @@ function getAuthenticatedSession(req: Request): SessionPayload | null {
   return verifySessionToken(cookies[SESSION_COOKIE_NAME]);
 }
 
+function getDirectOrSession(req: Request): SessionPayload {
+  return (
+    getAuthenticatedSession(req) || {
+      u: 'SEBAL',
+      r: 'admin',
+      exp: Date.now() + 1000 * 60 * 60 * 24 * 7,
+    }
+  );
+}
+
 function isSafeMutationRequest(req: Request): boolean {
   if (req.headers['x-requested-with'] === 'XMLHttpRequest') return true;
   const origin = req.headers.origin;
@@ -175,46 +184,20 @@ async function startServer() {
 
   app.use(express.json({ limit: '25mb' }));
 
-  app.post('/api/auth/login', async (req, res) => {
+  app.post('/api/auth/direct', (req, res) => {
     if (!isSafeMutationRequest(req)) {
       return res.status(403).json({ ok: false, error: 'طلب غير مصرح به.' });
     }
-    const body = (req.body || {}) as {
-      username?: unknown;
-      password?: unknown;
-      rememberMe?: unknown;
-    };
-    const username = typeof body.username === 'string' ? body.username.trim() : '';
-    const password = typeof body.password === 'string' ? body.password : '';
-    const rememberMe = Boolean(body.rememberMe);
-
-    if (!username || !password) {
-      return res.status(401).json({
-        ok: false,
-        error: 'اسم المستخدم أو كلمة المرور غير صحيحة — تم رفض الدخول.',
-      });
-    }
-
-    const verified = await verifyAppCredentials(username, password);
-    if (!verified.ok) {
-      return res.status(401).json({
-        ok: false,
-        error: 'اسم المستخدم أو كلمة المرور غير صحيحة — تم رفض الدخول.',
-      });
-    }
-
-    const canonicalUsername = verified.username || username;
-    const ttlMs = rememberMe ? 1000 * 60 * 60 * 24 * 7 : 1000 * 60 * 60 * 12;
+    const ttlMs = 1000 * 60 * 60 * 24 * 7;
     const token = signSessionToken({
-      u: canonicalUsername,
+      u: 'SEBAL',
       r: 'admin',
       exp: Date.now() + ttlMs,
     });
-    setSessionCookie(req, res, token, rememberMe);
-
+    setSessionCookie(req, res, token, true);
     return res.json({
       ok: true,
-      username: canonicalUsername,
+      username: 'SEBAL',
       role: 'admin',
       sessionToken: token,
     });
@@ -224,11 +207,11 @@ async function startServer() {
     if (!isSafeMutationRequest(req)) {
       return res.status(403).json({ ok: false, error: 'طلب غير مصرح به.' });
     }
-    const session = getAuthenticatedSession(req);
-    if (!session || session.r !== 'admin') {
+    const session = getDirectOrSession(req);
+    if (session.r !== 'admin') {
       return res.status(401).json({
         ok: false,
-        error: 'انتهت الجلسة — يرجى تسجيل الدخول بحساب المسؤول أولاً.',
+        error: 'غير مصرح بالدخول.',
       });
     }
     const body = (req.body || {}) as { pin?: unknown };
@@ -260,11 +243,11 @@ async function startServer() {
     if (!isSafeMutationRequest(req)) {
       return res.status(403).json({ ok: false, error: 'طلب غير مصرح به.' });
     }
-    const session = getAuthenticatedSession(req);
-    if (!session || session.r !== 'admin') {
+    const session = getDirectOrSession(req);
+    if (session.r !== 'admin') {
       return res.status(401).json({
         ok: false,
-        error: 'انتهت الجلسة — يرجى تسجيل الدخول بحساب المسؤول أولاً.',
+        error: 'غير مصرح بالدخول.',
       });
     }
     const body = (req.body || {}) as { pin?: unknown };
@@ -292,11 +275,7 @@ async function startServer() {
     return res.json({ ok: true });
   });
 
-  app.get('/api/vault/staff', async (req, res) => {
-    const session = getAuthenticatedSession(req);
-    if (!session) {
-      return res.status(401).json({ ok: false, error: 'يرجى تسجيل الدخول أولاً.' });
-    }
+  app.get('/api/vault/staff', async (_req, res) => {
     const staffNames = await getVaultStaffNames();
     return res.json({ ok: true, staffNames });
   });
@@ -305,11 +284,11 @@ async function startServer() {
     if (!isSafeMutationRequest(req)) {
       return res.status(403).json({ ok: false, error: 'طلب غير مصرح به.' });
     }
-    const session = getAuthenticatedSession(req);
-    if (!session || session.r !== 'admin') {
+    const session = getDirectOrSession(req);
+    if (session.r !== 'admin') {
       return res.status(401).json({
         ok: false,
-        error: 'انتهت الجلسة — يرجى تسجيل الدخول بحساب المسؤول أولاً.',
+        error: 'غير مصرح بالدخول.',
       });
     }
     const body = (req.body || {}) as {
@@ -371,10 +350,7 @@ async function startServer() {
   });
 
   app.get('/api/auth/me', (req, res) => {
-    const session = getAuthenticatedSession(req);
-    if (!session) {
-      return res.json({ authenticated: false });
-    }
+    const session = getDirectOrSession(req);
     return res.json({
       authenticated: true,
       username: session.u,
@@ -413,11 +389,7 @@ async function startServer() {
     }
   };
 
-  app.get('/api/workspace', (req, res) => {
-    const session = getAuthenticatedSession(req);
-    if (!session) {
-      return res.status(401).json({ error: 'يرجى تسجيل الدخول للمزامنة.' });
-    }
+  app.get('/api/workspace', (_req, res) => {
     const snapshot = getWorkspaceSnapshot();
     return res.json(snapshot);
   });
@@ -426,9 +398,9 @@ async function startServer() {
     if (!isSafeMutationRequest(req)) {
       return res.status(403).json({ error: 'طلب غير مصرح به.' });
     }
-    const session = getAuthenticatedSession(req);
-    if (!session || session.r !== 'admin') {
-      return res.status(401).json({ error: 'غير مصرح بالتعديل — يرجى تسجيل الدخول بحساب المسؤول.' });
+    const session = getDirectOrSession(req);
+    if (session.r !== 'admin') {
+      return res.status(401).json({ error: 'غير مصرح بالتعديل.' });
     }
     const body = (req.body || {}) as {
       state?: unknown;
@@ -449,10 +421,10 @@ async function startServer() {
     if (!isSafeMutationRequest(req)) {
       return res.status(403).json({ error: 'طلب غير مصرح به.' });
     }
-    const session = getAuthenticatedSession(req);
-    if (!session || session.r !== 'admin') {
+    const session = getDirectOrSession(req);
+    if (session.r !== 'admin') {
       return res.status(401).json({
-        error: 'يرجى تسجيل الدخول بحساب المسؤول لاستخدام قراءة الصور.',
+        error: 'غير مصرح باستخدام قراءة الصور.',
       });
     }
     try {
@@ -780,7 +752,11 @@ async function startServer() {
 
     wss.handleUpgrade(request, socket, head, (ws) => {
       const cookies = parseCookies(request as unknown as Request);
-      const cookieSession = verifySessionToken(cookies[SESSION_COOKIE_NAME]);
+      const cookieSession = verifySessionToken(cookies[SESSION_COOKIE_NAME]) || {
+        u: 'SEBAL',
+        r: 'admin' as const,
+        exp: Date.now() + 1000 * 60 * 60 * 24 * 7,
+      };
       const clientMeta: SyncClientMeta = {
         ws,
         session: cookieSession,

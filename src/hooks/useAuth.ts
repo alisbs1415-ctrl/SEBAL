@@ -3,142 +3,40 @@ import { VAULT_SAVE_STAFF_NAMES } from '../utils/roomHelpers';
 import {
   fetchVaultStaffNamesRemoteClient,
   isMissingApiBackendResponse,
-  verifyAppLoginRemoteClient,
   verifyManagerPinRemoteClient,
   verifyTemplatesPinRemoteClient,
   verifyVaultStaffPasswordRemoteClient,
 } from '../utils/remoteAuthClient';
 
-export type AuthStatus = 'unauthenticated' | 'authenticated' | 'guest';
+export type AuthStatus = 'authenticated';
 
-interface StoredAuthState {
-  status: 'authenticated' | 'guest';
-  username: string;
-  remember: boolean;
-  savedAt: number;
-  buildVersion?: string;
-}
+const LEGACY_STORAGE_KEYS = [
+  'sebal_auth_saved_v1',
+  'sebal_auth_session_v1',
+  'sebal_update_reauth_required',
+];
 
-const SAVED_AUTH_KEY = 'sebal_auth_saved_v1';
-const TAB_AUTH_KEY = 'sebal_auth_session_v1';
-const UPDATE_REAUTH_KEY = 'sebal_update_reauth_required';
-const CURRENT_BUILD_ID =
-  import.meta.env.PROD && typeof __APP_BUILD_ID__ === 'string'
-    ? __APP_BUILD_ID__
-    : 'dev';
-
-function loadUpdateNoticeFlag(): boolean {
+function clearLegacyAuthKeys() {
   try {
-    return localStorage.getItem(UPDATE_REAUTH_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function clearUpdateNoticeFlag() {
-  try {
-    localStorage.removeItem(UPDATE_REAUTH_KEY);
-  } catch {
-    // ignore storage errors
-  }
-}
-
-function loadInitialAuth(): {
-  status: AuthStatus;
-  username: string;
-  remembered: boolean;
-} {
-  try {
-    const rememberedRaw = localStorage.getItem(SAVED_AUTH_KEY);
-    if (rememberedRaw) {
-      const parsed = JSON.parse(rememberedRaw) as Partial<StoredAuthState>;
-      if (
-        parsed.status === 'authenticated' &&
-        typeof parsed.username === 'string' &&
-        parsed.username
-      ) {
-        if (import.meta.env.PROD && parsed.buildVersion !== CURRENT_BUILD_ID) {
-          localStorage.removeItem(SAVED_AUTH_KEY);
-          sessionStorage.removeItem(TAB_AUTH_KEY);
-          localStorage.setItem(UPDATE_REAUTH_KEY, '1');
-          return { status: 'unauthenticated', username: '', remembered: false };
-        }
-        return {
-          status: 'authenticated',
-          username: parsed.username,
-          remembered: true,
-        };
-      }
-    }
-    const tabRaw = sessionStorage.getItem(TAB_AUTH_KEY);
-    if (tabRaw) {
-      const parsed = JSON.parse(tabRaw) as Partial<StoredAuthState>;
-      if (
-        (parsed.status === 'authenticated' || parsed.status === 'guest') &&
-        typeof parsed.username === 'string'
-      ) {
-        if (import.meta.env.PROD && parsed.buildVersion !== CURRENT_BUILD_ID) {
-          localStorage.removeItem(SAVED_AUTH_KEY);
-          sessionStorage.removeItem(TAB_AUTH_KEY);
-          localStorage.setItem(UPDATE_REAUTH_KEY, '1');
-          return { status: 'unauthenticated', username: '', remembered: false };
-        }
-        return {
-          status: parsed.status,
-          username: parsed.username,
-          remembered: false,
-        };
-      }
+    for (const key of LEGACY_STORAGE_KEYS) {
+      localStorage.removeItem(key);
+      sessionStorage.removeItem(key);
     }
   } catch {
     // ignore storage errors
   }
-  return {
-    status: 'unauthenticated',
-    username: '',
-    remembered: false,
-  };
 }
 
 export function useAuth() {
-  const [auth, setAuth] = useState<{
-    status: AuthStatus;
-    username: string;
-    remembered: boolean;
-  }>(() => loadInitialAuth());
-
-  // Kept strictly in React memory for Authorization: Bearer API & WS requests
+  // Direct entry into the main workspace without an app login screen
   const [sessionToken, setSessionToken] = useState<string | null>(null);
-  const [updateReauthNotice, setUpdateReauthNotice] = useState<boolean>(() =>
-    loadUpdateNoticeFlag()
-  );
   const [vaultStaffNames, setVaultStaffNames] = useState<string[]>([...VAULT_SAVE_STAFF_NAMES]);
   const isStaticHostRef = useRef(false);
   const isServerlessNoDbHostRef = useRef(false);
 
-  const persistSession = useCallback(
-    (status: 'authenticated' | 'guest', username: string, remember: boolean) => {
-      const payload: StoredAuthState = {
-        status,
-        username,
-        remember,
-        savedAt: Date.now(),
-        buildVersion: CURRENT_BUILD_ID,
-      };
-      try {
-        if (remember && status === 'authenticated') {
-          localStorage.setItem(SAVED_AUTH_KEY, JSON.stringify(payload));
-          sessionStorage.removeItem(TAB_AUTH_KEY);
-        } else {
-          sessionStorage.setItem(TAB_AUTH_KEY, JSON.stringify(payload));
-          localStorage.removeItem(SAVED_AUTH_KEY);
-        }
-      } catch {
-        // ignore storage errors
-      }
-    },
-    []
-  );
+  useEffect(() => {
+    clearLegacyAuthKeys();
+  }, []);
 
   const fetchVaultStaffNames = useCallback(async (): Promise<string[]> => {
     const loadFromRemoteClient = async (): Promise<string[]> => {
@@ -189,50 +87,18 @@ export function useAuth() {
     return vaultStaffNames;
   }, [sessionToken, vaultStaffNames]);
 
-  // Detect runtime environment (static host vs serverless Pages vs Express) without nagging re-auth prompts
+  // Silently initialize backend session token/cookie for API & WS calls
   useEffect(() => {
-    if (auth.status === 'unauthenticated' || isStaticHostRef.current) {
-      return;
-    }
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      return;
-    }
+    if (isStaticHostRef.current) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 
     let cancelled = false;
-    const verifySession = async () => {
+    const initDirectSession = async () => {
       try {
-        if (auth.status === 'guest') {
-          const res = await fetch('/api/auth/guest', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'X-Requested-With': 'XMLHttpRequest' },
-          });
-          if (isMissingApiBackendResponse(res)) {
-            isStaticHostRef.current = true;
-            return;
-          }
-          if (!cancelled && res.ok) {
-            const data = (await res.json().catch(() => ({}))) as {
-              sessionToken?: string;
-              persistentWorkspace?: boolean;
-            };
-            if (data.persistentWorkspace === false) {
-              isServerlessNoDbHostRef.current = true;
-            }
-            if (data.sessionToken) {
-              setSessionToken(data.sessionToken);
-            }
-          }
-          return;
-        }
-
-        const headers: Record<string, string> = {};
-        if (sessionToken) {
-          headers.Authorization = `Bearer ${sessionToken}`;
-        }
-        const res = await fetch('/api/auth/me', {
+        const res = await fetch('/api/auth/direct', {
+          method: 'POST',
           credentials: 'same-origin',
-          headers,
+          headers: { 'X-Requested-With': 'XMLHttpRequest' },
         });
         if (cancelled) return;
         if (isMissingApiBackendResponse(res)) {
@@ -241,124 +107,30 @@ export function useAuth() {
         }
         if (!res.ok) return;
         const data = (await res.json().catch(() => ({}))) as {
+          sessionToken?: string;
           persistentWorkspace?: boolean;
         };
         if (data.persistentWorkspace === false) {
           isServerlessNoDbHostRef.current = true;
+        }
+        if (data.sessionToken) {
+          setSessionToken(data.sessionToken);
         }
       } catch {
         // Offline — keep working seamlessly with local storage
       }
     };
 
-    void verifySession();
+    void initDirectSession();
     return () => {
       cancelled = true;
     };
-  }, [auth.status, sessionToken]);
+  }, []);
 
   useEffect(() => {
-    if (auth.status === 'unauthenticated') return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     void fetchVaultStaffNames();
-  }, [auth.status, sessionToken, fetchVaultStaffNames]);
-
-  const login = useCallback(
-    async (
-      rawUsername: string,
-      password: string,
-      rememberMe: boolean
-    ): Promise<{ ok: boolean; error?: string }> => {
-      const username = rawUsername.trim();
-      if (!username || !password) {
-        return {
-          ok: false,
-          error: 'يرجى إدخال اسم المستخدم وكلمة المرور.',
-        };
-      }
-
-      const completeStaticLogin = async (): Promise<{ ok: boolean; error?: string }> => {
-        const result = await verifyAppLoginRemoteClient(username, password);
-        if (!result.ok) {
-          return {
-            ok: false,
-            error:
-              result.error ||
-              'اسم المستخدم أو كلمة المرور غير صحيحة — تم رفض الدخول.',
-          };
-        }
-        const verifiedName = result.username || username;
-        clearUpdateNoticeFlag();
-        setUpdateReauthNotice(false);
-        setSessionToken(null);
-        persistSession('authenticated', verifiedName, rememberMe);
-        setAuth({
-          status: 'authenticated',
-          username: verifiedName,
-          remembered: rememberMe,
-        });
-        return { ok: true };
-      };
-
-      try {
-        if (isStaticHostRef.current) {
-          return await completeStaticLogin();
-        }
-
-        const res = await fetch('/api/auth/login', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'XMLHttpRequest',
-          },
-          body: JSON.stringify({ username, password, rememberMe }),
-        });
-
-        if (isMissingApiBackendResponse(res) || res.status >= 500) {
-          if (isMissingApiBackendResponse(res)) {
-            isStaticHostRef.current = true;
-          }
-          return await completeStaticLogin();
-        }
-
-        const data = (await res.json().catch(() => ({}))) as {
-          ok?: boolean;
-          username?: string;
-          sessionToken?: string;
-          persistentWorkspace?: boolean;
-          error?: string;
-        };
-
-        if (!res.ok || !data.ok) {
-          return {
-            ok: false,
-            error:
-              data.error ||
-              'اسم المستخدم أو كلمة المرور غير صحيحة — تم رفض الدخول.',
-          };
-        }
-
-        if (data.persistentWorkspace === false) {
-          isServerlessNoDbHostRef.current = true;
-        }
-        const verifiedName = data.username || username;
-        clearUpdateNoticeFlag();
-        setUpdateReauthNotice(false);
-        setSessionToken(data.sessionToken || null);
-        persistSession('authenticated', verifiedName, rememberMe);
-        setAuth({
-          status: 'authenticated',
-          username: verifiedName,
-          remembered: rememberMe,
-        });
-        return { ok: true };
-      } catch {
-        return await completeStaticLogin();
-      }
-    },
-    [persistSession]
-  );
+  }, [sessionToken, fetchVaultStaffNames]);
 
   const verifyManagerPin = useCallback(
     async (pin: string): Promise<{ ok: boolean; error?: string }> => {
@@ -525,88 +297,17 @@ export function useAuth() {
     [sessionToken]
   );
 
-  const loginAsGuest = useCallback(async () => {
-    clearUpdateNoticeFlag();
-    setUpdateReauthNotice(false);
-    setSessionToken(null);
-    persistSession('guest', 'ضيف', false);
-    setAuth({
-      status: 'guest',
-      username: 'ضيف',
-      remembered: false,
-    });
-    if (isStaticHostRef.current) return;
-    try {
-      const res = await fetch('/api/auth/guest', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'X-Requested-With': 'XMLHttpRequest',
-        },
-      });
-      if (isMissingApiBackendResponse(res)) {
-        isStaticHostRef.current = true;
-        return;
-      }
-      if (res.ok) {
-        const data = (await res.json().catch(() => ({}))) as {
-          sessionToken?: string;
-          persistentWorkspace?: boolean;
-        };
-        if (data.persistentWorkspace === false) {
-          isServerlessNoDbHostRef.current = true;
-        }
-        if (data.sessionToken) {
-          setSessionToken(data.sessionToken);
-        }
-      }
-    } catch {
-      // offline guest still works locally
-    }
-  }, [persistSession]);
-
-  const logout = useCallback(async () => {
-    setSessionToken(null);
-    try {
-      localStorage.removeItem(SAVED_AUTH_KEY);
-      sessionStorage.removeItem(TAB_AUTH_KEY);
-    } catch {
-      // ignore
-    }
-    setAuth({
-      status: 'unauthenticated',
-      username: '',
-      remembered: false,
-    });
-    if (isStaticHostRef.current) return;
-    try {
-      await fetch('/api/auth/logout', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'X-Requested-With': 'XMLHttpRequest',
-        },
-      });
-    } catch {
-      // offline logout succeeds cleanly
-    }
-  }, []);
-
   return {
-    status: auth.status,
-    username: auth.username,
-    remembered: auth.remembered,
-    isGuest: auth.status === 'guest',
-    isAuthenticated: auth.status !== 'unauthenticated',
+    status: 'authenticated' as AuthStatus,
+    username: 'SEBAL',
+    remembered: true,
+    isGuest: false,
+    isAuthenticated: true,
     sessionToken,
-    updateReauthNotice,
     vaultStaffNames,
     fetchVaultStaffNames,
     verifyManagerPin,
     verifyTemplatesPin,
     verifyVaultPassword,
-    login,
-    loginAsGuest,
-    logout,
   };
 }

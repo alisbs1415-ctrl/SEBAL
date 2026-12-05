@@ -5,7 +5,6 @@ import {
   Download,
   FileEdit,
   Lock,
-  LogOut,
   Moon,
   RefreshCw,
   RotateCcw,
@@ -26,8 +25,6 @@ interface SettingsTabProps {
   theme: 'dark' | 'light';
   onChangeTheme: (theme: 'dark' | 'light') => void;
   isGuest?: boolean;
-  authUsername?: string;
-  onLogout: () => void;
   onResetDistributions: () => void;
   onResetAvailable: () => void;
   onResetDeparted: () => void;
@@ -46,8 +43,6 @@ export function SettingsTab({
   theme,
   onChangeTheme,
   isGuest,
-  authUsername,
-  onLogout,
   onResetDistributions,
   onResetAvailable,
   onResetDeparted,
@@ -496,23 +491,6 @@ export function SettingsTab({
                 <span>نسخ رابط النشر</span>
               </button>
             </div>
-          </div>
-
-          <div className="pt-3 border-t border-white/10 flex items-center justify-between gap-3">
-            <div className="text-xs text-slate-300">
-              الحساب النشط:{' '}
-              <span className="font-bold text-teal-300">
-                {isGuest ? 'ضيف (مشاهدة فقط)' : authUsername || 'SEBAL'}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={onLogout}
-              className="min-h-[40px] px-3.5 rounded-xl bg-[#0B1211] hover:bg-rose-500/15 border border-white/15 hover:border-rose-500/35 text-xs font-bold text-rose-300 flex items-center gap-1.5 transition-colors whitespace-nowrap"
-            >
-              <LogOut className="w-4 h-4" />
-              <span>تسجيل الخروج</span>
-            </button>
           </div>
         </section>
 

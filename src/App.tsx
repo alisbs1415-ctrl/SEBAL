@@ -4,7 +4,6 @@ import { DistributionTab } from './components/DistributionTab';
 import type { CroquisMode } from './components/HotelCroquisSheet';
 import { LaptopHeader } from './components/LaptopHeader';
 import { LaptopSidebar } from './components/LaptopSidebar';
-import { LoginScreen } from './components/LoginScreen';
 import { ManagerPinModal } from './components/ManagerPinModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { RoomActionModal } from './components/RoomActionModal';
@@ -73,17 +72,12 @@ export default function App() {
   const {
     isAuthenticated,
     isGuest,
-    username,
     sessionToken,
-    updateReauthNotice,
     vaultStaffNames,
     fetchVaultStaffNames,
     verifyManagerPin,
     verifyTemplatesPin,
     verifyVaultPassword,
-    login,
-    loginAsGuest,
-    logout,
   } = useAuth();
 
   const syncNotifyRef = useRef<((text: string, tone?: ToastMessage['tone']) => void) | null>(null);
@@ -299,16 +293,6 @@ export default function App() {
     red: 'bg-[#121C1B] border-rose-500/50 text-rose-200',
   };
 
-  if (!isAuthenticated) {
-    return (
-      <LoginScreen
-        onLogin={login}
-        onGuestLogin={loginAsGuest}
-        updateNotice={updateReauthNotice}
-      />
-    );
-  }
-
   const isLaptop = layoutMode === 'laptop';
 
   const handleUndoAction = (entryId?: string) => {
@@ -369,11 +353,8 @@ export default function App() {
               rooms={state.rooms}
               companies={state.companies}
               history={history}
-              isGuest={isGuest}
-              username={username}
               onOpenSidebar={() => setLaptopSidebarOpen(true)}
               onChangeLayoutMode={setLayoutMode}
-              onLogout={logout}
               onUndo={handleUndoAction}
               onDeleteHistoryEntry={handleDeleteHistory}
               onClearHistory={handleClearHistoryAll}
@@ -387,10 +368,7 @@ export default function App() {
               availableCount={availableCount}
               notReadyCount={departedCount}
               history={history}
-              isGuest={isGuest}
-              username={username}
               onChangeLayoutMode={setLayoutMode}
-              onLogout={logout}
               onUndo={handleUndoAction}
               onDeleteHistoryEntry={handleDeleteHistory}
               onClearHistory={handleClearHistoryAll}
@@ -398,18 +376,6 @@ export default function App() {
             />
           )}
           <OfflineIndicator />
-          {isGuest && (
-            <div className="bg-sky-500/10 border-b border-sky-500/25 px-4 py-1.5 text-xs text-sky-200 flex items-center justify-center gap-3">
-              <span>وضع الضيف (مشاهدة فقط — التعديلات معطلة)</span>
-              <button
-                type="button"
-                onClick={() => void logout()}
-                className="px-2.5 py-0.5 rounded-md bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold"
-              >
-                تسجيل الدخول
-              </button>
-            </div>
-          )}
         </div>
 
         <main
@@ -887,8 +853,6 @@ export default function App() {
             theme={theme}
             onChangeTheme={setTheme}
             isGuest={isGuest}
-            authUsername={username}
-            onLogout={logout}
             onResetDistributions={() => {
               if (isGuest) {
                 notifyGuestBlocked();
