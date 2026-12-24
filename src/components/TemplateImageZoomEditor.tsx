@@ -129,6 +129,7 @@ interface TemplateImageZoomEditorProps {
   onSaveBakedImage?: (nextDataUrl: string) => void;
   canSave?: boolean;
   compact?: boolean;
+  cornerResizeOnly?: boolean;
 }
 
 export function TemplateImageZoomEditor({
@@ -141,6 +142,7 @@ export function TemplateImageZoomEditor({
   onSaveBakedImage,
   canSave = true,
   compact = false,
+  cornerResizeOnly = false,
 }: TemplateImageZoomEditorProps) {
   const [internalTransform, setInternalTransform] = useState<ImageTransformState>(
     DEFAULT_IMAGE_TRANSFORM
@@ -258,12 +260,14 @@ export function TemplateImageZoomEditor({
     }
   };
 
-  const cornerClass =
-    'absolute w-6 h-6 z-20 flex items-center justify-center touch-none select-none cursor-nwse-resize group';
+  const cornerClass = cornerResizeOnly
+    ? 'absolute w-9 h-9 z-20 flex items-center justify-center touch-none select-none cursor-nwse-resize group'
+    : 'absolute w-6 h-6 z-20 flex items-center justify-center touch-none select-none cursor-nwse-resize group';
 
   return (
     <div dir="rtl" className="space-y-2.5">
-      {/* Zoom & Angle Toolbar */}
+      {/* Zoom & Angle Toolbar (hidden in cornerResizeOnly mode) */}
+      {!cornerResizeOnly && (
       <div className="rounded-xl border border-white/10 bg-[#0B1211] px-3 py-2 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#4BB5A9]">
@@ -433,14 +437,24 @@ export function TemplateImageZoomEditor({
           <div className="text-[11px] font-bold text-rose-300">{saveError}</div>
         )}
       </div>
+      )}
 
       {/* Centered Image Frame matching Leave Request layout + Draggable Corner Handles */}
       <div className="flex justify-center">
         <div
           ref={frameRef}
-          onPointerDown={startPanDrag}
-          style={{ touchAction: 'none' }}
-          className={`relative w-fit ${maxWidthClass} max-w-full rounded-xl overflow-hidden bg-white shadow-md border-2 border-[#4BB5A9]/45 cursor-grab active:cursor-grabbing select-none`}
+          onPointerDown={cornerResizeOnly ? undefined : startPanDrag}
+          style={
+            cornerResizeOnly
+              ? {
+                  touchAction: 'none',
+                  width: transform.scale < 1 ? `${Math.max(40, Math.round(transform.scale * 100))}%` : undefined,
+                }
+              : { touchAction: 'none' }
+          }
+          className={`relative w-fit ${maxWidthClass} max-w-full rounded-xl overflow-hidden bg-white shadow-md border-2 border-[#4BB5A9]/45 ${
+            cornerResizeOnly ? '' : 'cursor-grab active:cursor-grabbing'
+          } select-none`}
         >
           {/* 4 Interactive Corner Handles (مقابض الزوايا للتكبير والتصغير) */}
           <button
@@ -483,7 +497,7 @@ export function TemplateImageZoomEditor({
             <span className="w-3.5 h-3.5 border-b-[3px] border-l-[3px] border-[#0E7480] bg-white/85 rounded-bl-sm shadow-sm group-hover:scale-125 transition-transform" />
           </button>
 
-          {/* Subtle badge showing live zoom/angle when modified */}
+          {/* Subtle badge showing live zoom (and angle only when not cornerResizeOnly) */}
           {modified && (
             <div
               dir="ltr"
@@ -491,29 +505,82 @@ export function TemplateImageZoomEditor({
             >
               <Maximize2 className="w-2.5 h-2.5 text-[#4BB5A9]" />
               <span>{zoomPercent}%</span>
-              <span>·</span>
-              <span>{totalDeg}°</span>
+              {!cornerResizeOnly && (
+                <>
+                  <span>·</span>
+                  <span>{totalDeg}°</span>
+                </>
+              )}
             </div>
           )}
 
           <div
-            style={{
-              transform: `translate(${transform.panX * 100}%, ${transform.panY * 100}%) rotate(${getTotalRotationDeg(transform)}deg) scale(${
-                isQuarterOdd ? transform.scale * 0.85 : transform.scale
-              })`,
-              transformOrigin: 'center center',
-              transition: 'transform 60ms linear',
-            }}
+            style={
+              cornerResizeOnly
+                ? {
+                    transform: transform.scale > 1 ? `scale(${transform.scale})` : undefined,
+                    transformOrigin: 'center center',
+                    transition: 'transform 60ms linear',
+                  }
+                : {
+                    transform: `translate(${transform.panX * 100}%, ${transform.panY * 100}%) rotate(${getTotalRotationDeg(transform)}deg) scale(${
+                      isQuarterOdd ? transform.scale * 0.85 : transform.scale
+                    })`,
+                    transformOrigin: 'center center',
+                    transition: 'transform 60ms linear',
+                  }
+            }
           >
             <img
               src={imageUrl}
               alt={alt}
               draggable={false}
-              className={`max-w-full ${maxHeightClass} h-auto block pointer-events-none`}
+              className={`${cornerResizeOnly ? 'w-full' : 'max-w-full'} ${maxHeightClass} h-auto block pointer-events-none`}
             />
           </div>
         </div>
       </div>
+
+      {/* Minimal inline save/reset only after dragging a corner in cornerResizeOnly mode */}
+      {cornerResizeOnly && modified && (
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          {onSaveBakedImage && canSave && (
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={() => void handleSaveAdjustment()}
+              className="min-h-[34px] px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 transition-colors"
+            >
+              {isSaving ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>جاري الحفظ...</span>
+                </>
+              ) : (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>حفظ المقاس</span>
+                </>
+              )}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (onChangeTransform) onChangeTransform(DEFAULT_IMAGE_TRANSFORM);
+              setInternalTransform(DEFAULT_IMAGE_TRANSFORM);
+            }}
+            className="min-h-[34px] px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-slate-300"
+          >
+            إعادة ضبط
+          </button>
+          {saveError && (
+            <span className="text-[11px] font-bold text-rose-300 w-full text-center">
+              {saveError}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }

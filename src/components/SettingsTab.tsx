@@ -3,7 +3,6 @@ import {
   Archive,
   Copy,
   Download,
-  FileEdit,
   Lock,
   Moon,
   RefreshCw,
@@ -30,7 +29,6 @@ interface SettingsTabProps {
   onResetDeparted: () => void;
   onResetAll: () => void;
   onRequestOpenDeletedArchive?: () => void;
-  onRequestOpenTemplatesEditor?: () => void;
   onRequestOpenManagerTemplatesEditor?: () => void;
   onImportBackup: (rawJson: string) => { ok: boolean; error?: string };
   onNotify: (text: string, tone?: 'teal' | 'sky' | 'red' | 'amber') => void;
@@ -48,7 +46,6 @@ export function SettingsTab({
   onResetDeparted,
   onResetAll,
   onRequestOpenDeletedArchive,
-  onRequestOpenTemplatesEditor,
   onRequestOpenManagerTemplatesEditor,
   onImportBackup,
   onNotify,
@@ -337,44 +334,6 @@ export function SettingsTab({
           >
             <Lock className="w-4 h-4 text-amber-300 shrink-0" />
             <span>فتح أرشيف المحذوفات</span>
-          </button>
-        </section>
-      )}
-
-      {/* Templates & Permits Editor (Protected by App Login PIN 3030) */}
-      {onRequestOpenTemplatesEditor && (
-        <section className="bg-[#121C1B] border border-[#4BB5A9]/30 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <FileEdit className="w-5 h-5 text-[#4BB5A9] shrink-0" />
-              <h2 className="text-base sm:text-lg font-bold text-[#4BB5A9]">
-                تعديلات على النماذج والتصاريح
-              </h2>
-              {Object.keys(state.templateImages || {}).filter((k) => !k.startsWith('manager:'))
-                .length > 0 && (
-                <span className="font-mono-num min-w-[24px] h-5 px-1.5 rounded-full bg-teal-600 text-white text-[11px] font-extrabold flex items-center justify-center">
-                  {
-                    Object.keys(state.templateImages || {}).filter(
-                      (k) => !k.startsWith('manager:')
-                    ).length
-                  }
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-slate-400">
-              تعديل طلب إجازة، كروكي الفندق، نموذج استلام عهدة، والشهادات والتصاريح برفع صورة أو
-              ملف PDF مباشرة مع سجل حفظ التغيير لإرجاع النسخة القديمة، والدخول محمي بنفس كود الدخول
-              إلى التطبيق.
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={onRequestOpenTemplatesEditor}
-            className="min-h-[46px] px-5 py-2.5 rounded-xl bg-teal-600/20 hover:bg-teal-600/35 border border-[#4BB5A9]/55 text-teal-200 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
-          >
-            <Lock className="w-4 h-4 text-[#4BB5A9] shrink-0" />
-            <span>فتح تعديلات النماذج والتصاريح</span>
           </button>
         </section>
       )}

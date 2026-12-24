@@ -76,7 +76,6 @@ export default function App() {
     vaultStaffNames,
     fetchVaultStaffNames,
     verifyManagerPin,
-    verifyTemplatesPin,
     verifyVaultPassword,
   } = useAuth();
 
@@ -185,12 +184,10 @@ export default function App() {
   const [pinModalPurpose, setPinModalPurpose] = useState<
     | 'manager_tab'
     | 'settings_deleted_archive'
-    | 'settings_templates'
     | 'settings_manager_templates'
     | null
   >(null);
   const [settingsDeletedArchiveOpen, setSettingsDeletedArchiveOpen] = useState(false);
-  const [settingsTemplatesOpen, setSettingsTemplatesOpen] = useState(false);
   const [settingsManagerTemplatesOpen, setSettingsManagerTemplatesOpen] = useState(false);
   const [managerSubTab, setManagerSubTab] = useState<ManagerSubTab>('purchase');
   const [croquisMode, setCroquisMode] = useState<CroquisMode>('hajj');
@@ -205,7 +202,6 @@ export default function App() {
       setIsManagerUnlocked(false);
       setPinModalPurpose(null);
       setSettingsDeletedArchiveOpen(false);
-      setSettingsTemplatesOpen(false);
       setSettingsManagerTemplatesOpen(false);
       setActiveFinanceTab((prev) => (prev === 'manager' ? 'accounts' : prev));
     }
@@ -754,6 +750,13 @@ export default function App() {
               }
               resetAll();
             }}
+            onAddCertificate={(title) => {
+              if (isGuest) {
+                notifyGuestBlocked();
+                return null;
+              }
+              return addCertificatePermit(title);
+            }}
             onSetTemplateImage={(key, label, url) => {
               if (isGuest) {
                 notifyGuestBlocked();
@@ -909,13 +912,6 @@ export default function App() {
               }
               setPinModalPurpose('settings_deleted_archive');
             }}
-            onRequestOpenTemplatesEditor={() => {
-              if (isGuest) {
-                notifyGuestBlocked();
-                return;
-              }
-              setPinModalPurpose('settings_templates');
-            }}
             onRequestOpenManagerTemplatesEditor={() => {
               if (isGuest) {
                 notifyGuestBlocked();
@@ -984,33 +980,24 @@ export default function App() {
         title={
           pinModalPurpose === 'settings_deleted_archive'
             ? 'أرشيف جميع المحذوفات'
-            : pinModalPurpose === 'settings_templates'
-              ? 'تعديلات على النماذج والتصاريح'
-              : pinModalPurpose === 'settings_manager_templates'
-                ? 'تعديل خاص المدير'
-                : 'خاص المدير'
+            : pinModalPurpose === 'settings_manager_templates'
+              ? 'تعديل خاص المدير'
+              : 'خاص المدير'
         }
         subtitle={
           pinModalPurpose === 'settings_deleted_archive'
             ? 'أدخل نفس كلمة سر خاص المدير للدخول إلى أرشيف المحذوفات'
-            : pinModalPurpose === 'settings_templates'
-              ? 'أدخل كود الدخول إلى التطبيق للدخول إلى تعديلات النماذج والتصاريح'
-              : pinModalPurpose === 'settings_manager_templates'
-                ? 'أدخل نفس كلمة سر خاص المدير للدخول إلى تعديل خاص المدير'
-                : 'أدخل كلمة السر للدخول إلى طلب الشراء وإقرار مباشرة العمل'
+            : pinModalPurpose === 'settings_manager_templates'
+              ? 'أدخل نفس كلمة سر خاص المدير للدخول إلى تعديل خاص المدير'
+              : 'أدخل كلمة السر للدخول إلى طلب الشراء وإقرار مباشرة العمل'
         }
-        onVerifyPin={
-          pinModalPurpose === 'settings_templates' ? verifyTemplatesPin : verifyManagerPin
-        }
+        onVerifyPin={verifyManagerPin}
         onSuccess={() => {
           const purpose = pinModalPurpose;
           setPinModalPurpose(null);
           if (purpose === 'settings_deleted_archive') {
             setSettingsDeletedArchiveOpen(true);
             notify('تم فتح أرشيف جميع المحذوفات بنجاح.', 'teal');
-          } else if (purpose === 'settings_templates') {
-            setSettingsTemplatesOpen(true);
-            notify('تم فتح قسم تعديلات على النماذج والتصاريح بنجاح.', 'teal');
           } else if (purpose === 'settings_manager_templates') {
             setSettingsManagerTemplatesOpen(true);
             notify('تم فتح قسم تعديل خاص المدير بنجاح.', 'teal');
@@ -1055,66 +1042,6 @@ export default function App() {
           clearDeletedArchive(folder);
           notify('تم تفريغ أرشيف المحذوفات المحدد.', 'amber');
         }}
-      />
-
-      <SettingsTemplatesModal
-        isOpen={settingsTemplatesOpen && !isGuest}
-        mode="general"
-        certificates={state.certificates || []}
-        templateImages={state.templateImages || {}}
-        templateHistory={state.templateHistory || []}
-        isGuest={isGuest}
-        onClose={() => setSettingsTemplatesOpen(false)}
-        onSetTemplateImage={(key, label, url) => {
-          if (isGuest) {
-            notifyGuestBlocked();
-            return;
-          }
-          setTemplateImage(key, label, url);
-        }}
-        onApplyHistoryEntry={(entryId, mode) => {
-          if (isGuest) {
-            notifyGuestBlocked();
-            return null;
-          }
-          return applyTemplateHistoryEntry(entryId, mode);
-        }}
-        onDeleteHistoryEntry={(entryId) => {
-          if (isGuest) {
-            notifyGuestBlocked();
-            return;
-          }
-          deleteTemplateHistoryEntry(entryId);
-        }}
-        onClearHistory={() => {
-          if (isGuest) {
-            notifyGuestBlocked();
-            return;
-          }
-          clearTemplateHistory('general');
-        }}
-        onAddCertificate={(title) => {
-          if (isGuest) {
-            notifyGuestBlocked();
-            return null;
-          }
-          return addCertificatePermit(title);
-        }}
-        onRenameCertificate={(id, title) => {
-          if (isGuest) {
-            notifyGuestBlocked();
-            return;
-          }
-          renameCertificatePermit(id, title);
-        }}
-        onDeleteCertificate={(id) => {
-          if (isGuest) {
-            notifyGuestBlocked();
-            return;
-          }
-          deleteCertificatePermit(id);
-        }}
-        onNotify={notify}
       />
 
       <SettingsTemplatesModal

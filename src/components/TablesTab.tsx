@@ -928,7 +928,8 @@ export function TablesTab({
                 visibleRooms,
                 sortModes[tableToPrint.key] || 'asc'
               );
-              const maxRows = Math.max(1, ...ROOM_TYPES.map((rt) => grouped[rt].length));
+              const activeRoomTypes = ROOM_TYPES.filter((rt) => grouped[rt].length > 0);
+              const maxRows = Math.max(1, ...activeRoomTypes.map((rt) => grouped[rt].length));
 
               return (
                 <>
@@ -942,37 +943,44 @@ export function TablesTab({
                     </div>
                   </div>
 
-                  <table className="w-full border-collapse text-center bg-white text-black">
-                    <thead>
-                      <tr className="border-b border-black text-black text-base font-bold bg-white">
-                        {ROOM_TYPES.map((rt) => (
-                          <th
-                            key={rt}
-                            className="py-3 px-3 border-l last:border-l-0 border-black w-1/4"
-                          >
-                            {ROOM_TYPE_LABELS[rt]} ({grouped[rt].length})
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {Array.from({ length: maxRows }).map((_, rowIdx) => (
-                        <tr key={rowIdx} className="border-b last:border-b-0 border-black bg-white">
-                          {ROOM_TYPES.map((rt) => {
-                            const item = grouped[rt][rowIdx];
-                            return (
-                              <td
-                                key={rt}
-                                className="py-2.5 px-3 border-l last:border-l-0 border-black font-mono-num text-base font-bold text-black bg-white"
-                              >
-                                {item ? item.number : ''}
-                              </td>
-                            );
-                          })}
+                  {activeRoomTypes.length === 0 ? (
+                    <div className="py-10 px-4 text-center text-base font-bold text-black bg-white">
+                      لا توجد غرف في هذا الجدول
+                    </div>
+                  ) : (
+                    <table className="w-full border-collapse text-center bg-white text-black">
+                      <thead>
+                        <tr className="border-b border-black text-black text-base font-bold bg-white">
+                          {activeRoomTypes.map((rt) => (
+                            <th
+                              key={rt}
+                              style={{ width: `${100 / activeRoomTypes.length}%` }}
+                              className="py-3 px-3 border-l last:border-l-0 border-black"
+                            >
+                              {ROOM_TYPE_LABELS[rt]} ({grouped[rt].length})
+                            </th>
+                          ))}
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {Array.from({ length: maxRows }).map((_, rowIdx) => (
+                          <tr key={rowIdx} className="border-b last:border-b-0 border-black bg-white">
+                            {activeRoomTypes.map((rt) => {
+                              const item = grouped[rt][rowIdx];
+                              return (
+                                <td
+                                  key={rt}
+                                  className="py-2.5 px-3 border-l last:border-l-0 border-black font-mono-num text-base font-bold text-black bg-white"
+                                >
+                                  {item ? item.number : ''}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
                 </>
               );
             })()}

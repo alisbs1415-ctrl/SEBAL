@@ -232,6 +232,7 @@ interface RoomsTabProps {
     companyId?: string
   ) => { addedCount: number; skippedNumbers: string[] };
   onResetAllRooms?: () => void;
+  onAddCertificate?: (title: string) => CertificatePermitItem | null;
   onSetTemplateImage?: (templateKey: string, templateLabel: string, imageUrl: string) => void;
   onNotify: (text: string, tone?: 'teal' | 'sky' | 'red' | 'amber') => void;
 }
@@ -412,6 +413,7 @@ export function RoomsTab({
   onAddRooms,
   onAddBatchExtractedRooms,
   onResetAllRooms,
+  onAddCertificate,
   onSetTemplateImage,
   onNotify,
 }: RoomsTabProps) {
@@ -445,11 +447,20 @@ export function RoomsTab({
   const [custodyArchiveOpen, setCustodyArchiveOpen] = useState(false);
   const [deletedLogModalOpen, setDeletedLogModalOpen] = useState(false);
   const [activeCertId, setActiveCertId] = useState('');
-  const [certPrintUrls, setCertPrintUrls] = useState<Record<string, string>>({});
+  const [certPrintUrls, setCertPrintUrls] = useState<
+    Record<string, { url: string; isResized: boolean }>
+  >({});
 
-  const handleCertLivePrintUrlChange = useCallback((certId: string, printUrl: string) => {
-    setCertPrintUrls((prev) => (prev[certId] === printUrl ? prev : { ...prev, [certId]: printUrl }));
-  }, []);
+  const handleCertLivePrintUrlChange = useCallback(
+    (certId: string, printUrl: string, isResized = false) => {
+      setCertPrintUrls((prev) => {
+        const cur = prev[certId];
+        if (cur && cur.url === printUrl && cur.isResized === isResized) return prev;
+        return { ...prev, [certId]: { url: printUrl, isResized } };
+      });
+    },
+    []
+  );
 
   const effectiveCertId = useMemo(() => {
     if (activeCertId && certificates.some((c) => c.id === activeCertId)) {
@@ -1152,10 +1163,13 @@ export function RoomsTab({
         templateImages={templateImages}
         isGuest={isGuest}
         onSelectCert={setActiveCertId}
+        onAddCertificate={onAddCertificate}
+        onSetTemplateImage={onSetTemplateImage}
         onSaveAdjustedImage={(certId, title, nextUrl) => {
           onSetTemplateImage?.(`cert:${certId}`, `الشهادات والتصاريح · ${title}`, nextUrl);
-          onNotify(`تم حفظ مقاس وزاوية صورة "${title}" بنجاح.`, 'teal');
+          onNotify(`تم حفظ مقاس صورة "${title}" بنجاح.`, 'teal');
         }}
+        onNotify={onNotify}
         onLivePrintUrlChange={handleCertLivePrintUrlChange}
         onPrint={() => {
           window.focus();
@@ -2225,9 +2239,14 @@ export function RoomsTab({
             title={activeCertificate?.title || 'الشهادات والتصاريح'}
             imageUrl={
               activeCertificate
-                ? certPrintUrls[activeCertificate.id] ||
+                ? certPrintUrls[activeCertificate.id]?.url ||
                   templateImages[`cert:${activeCertificate.id}`]
                 : undefined
+            }
+            skipTrim={
+              activeCertificate
+                ? Boolean(certPrintUrls[activeCertificate.id]?.isResized)
+                : false
             }
           />
         ) : activeFinanceTab === 'manager' && isManagerUnlocked ? (
